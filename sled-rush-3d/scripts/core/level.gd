@@ -5,6 +5,10 @@ const Sled = preload("res://scripts/gameplay/sled_controller.gd")
 const ChaseCamera = preload("res://scripts/gameplay/camera_rig.gd")
 const Track = preload("res://scripts/gameplay/track_geometry.gd")
 const HUD = preload("res://scripts/core/hud.gd")
+const RideAudio = preload("res://scripts/core/ride_audio.gd")
+var audio: RideAudio
+var coins: int = 0
+var pickups: Array[Area3D] = []
 var track: Track = Track.new()
 var player: Sled
 var hud: HUD
@@ -25,7 +29,8 @@ func _ready() -> void:
 		_boost(d)
 	for side: float in [-1.0,1.0]:
 		_box(Vector3(0.48,3.6,0.48),track.point(419.0,side*4.0)+Vector3.UP*1.8,Color("#d4a640"),false)
-	_box(Vector3(8.5,0.55,0.55),track.point(419.0)+Vector3.UP*3.6,Color("#d4a640"),false)
+	_box(Vector3(8.5,0.45,0.55),track.point(418.0)+Vector3.UP*5.6,Color("#d4a640"),false)
+	_add_coins()
 	_flush_batches()
 	player = PlayerScene.instantiate() as Sled
 	player.position = track.point(2.0)+Vector3.UP*0.65
@@ -37,6 +42,13 @@ func _ready() -> void:
 	add_child(camera)
 	hud = HUD.new()
 	add_child(hud)
+	audio = RideAudio.new()
+	add_child(audio)
+	hud.mute_requested.connect(audio.toggle)
+	player.launched.connect(func() -> void:
+		audio.play_event("boost")
+		hud.flash("TURBO !")
+	)
 	player.recovered.connect(_on_recovered)
 	player.finished.connect(_on_finished)
 
@@ -48,6 +60,11 @@ func _physics_process(delta: float) -> void:
 	var distance: float = -player.position.z
 	hud.update_status(elapsed,player.speed,clampf(distance/Track.LENGTH,0.0,1.0),retries)
 	hud.set_sector(Track.SECTOR_NAMES[track.sector(distance)])
+	hud.set_coins(coins)
+	audio.update_ride(player.speed,player.water_mode,player.ended)
+	for pickup: Area3D in pickups:
+		if is_instance_valid(pickup):
+			pickup.rotate_y(delta*3.0)
 
 func _unhandled_key_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_R and not restart_requested:
@@ -56,8 +73,11 @@ func _unhandled_key_input(event: InputEvent) -> void:
 
 func _on_recovered() -> void:
 	retries += 1
+	audio.play_event("hit")
+	hud.flash("Reprise !")
 func _on_finished() -> void:
-	hud.show_finish(elapsed,retries)
+	audio.play_event("finish")
+	hud.show_finish(elapsed,retries,coins)
 
 func _environment() -> void:
 	var world := WorldEnvironment.new()
@@ -66,7 +86,7 @@ func _environment() -> void:
 	env.background_color = Color("#b7d9f1")
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color("#d9e8ff")
-	env.ambient_light_energy = 0.75
+	env.ambient_light_energy = 0.42
 	env.fog_enabled = true
 	env.fog_light_color = Color("#c4def1")
 	env.fog_density = 0.008
@@ -74,7 +94,7 @@ func _environment() -> void:
 	add_child(world)
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-48,-32,0)
-	sun.light_energy = 1.1
+	sun.light_energy = 0.85
 	sun.shadow_enabled = true
 	sun.directional_shadow_max_distance = 65.0
 	add_child(sun)
@@ -124,22 +144,23 @@ func _track() -> void:
 		for side: float in [-1.0,1.0]:
 			_box(Vector3(0.24,0.18,3.6),track.point(float(i),side*Track.HALF_WIDTH),Color("#b8cad5"),false)
 	# Stone paving stripes are purely visual; physics remains a smooth ramp.
-	for i: int in range(0,45,2):
+	for i: int in range(0,45,4):
 		_box(Vector3(8.0,0.05,0.09),track.point(float(i))+Vector3.UP*0.03,Color("#777e7c"),false)
 
 func _finish_strip(st: SurfaceTool, section: int) -> void:
 	st.generate_normals()
 	var mesh := MeshInstance3D.new()
 	mesh.mesh = st.commit()
-	var palette: Array[Color] = [Color("#9e9e8c"),Color("#e5f3fc"),Color("#c5dce4"),Color("#2299b9"),Color("#edf6ff"),Color("#80c3ea")]
+	var palette: Array[Color] = [Color("#9e9e8c"),Color("#a9c4d5"),Color("#c5dce4"),Color("#2299b9"),Color("#b7ccda"),Color("#80c3ea")]
 	if section == 3:
 		var water := ShaderMaterial.new()
 		water.shader = preload("res://assets/materials/water.gdshader")
 		mesh.material_override = water
 	else:
-		var m := _mat(palette[section])
-		m.cull_mode = BaseMaterial3D.CULL_DISABLED
-		m.roughness = 0.22 if section == 5 else 0.8
+		var m := ShaderMaterial.new()
+		m.shader = preload("res://assets/materials/ground.gdshader")
+		m.set_shader_parameter("base_color",palette[section])
+		m.set_shader_parameter("surface_kind",section)
 		mesh.material_override = m
 	add_child(mesh)
 
@@ -186,19 +207,25 @@ func _flush_batches() -> void:
 	batches.clear()
 
 func _decor() -> void:
-	var colors: Array[Color] = [Color("#e7bc91"),Color("#c98d75"),Color("#ead8ac"),Color("#9fbfc5")]
+	var colors: Array[Color] = [Color("#bc865f"),Color("#b76b5b"),Color("#d2aa6e"),Color("#779b9f")]
 	for i: int in range(0,420,12):
 		for side: float in [-1.0,1.0]:
 			var d := float(i)
-			var base := track.point(d,side*8.7)
-			var h := 7.0+float(i%3)*0.7
+			var base := track.point(d,side*(9.5 if track.sector(d)==1 or track.sector(d)==4 else 8.7))
+			var h := 6.0+float(int(i/12)%4)*1.05
 			_box(Vector3(5.6,h,10.0),base+Vector3.UP*(h/2.0-1.0),colors[(int(i/12)+(0 if side<0 else 1))%4],false)
 			_box(Vector3(6.0,0.4,10.4),base+Vector3.UP*(h-0.8),Color("#a65345"),false)
-			for floor_index: int in range(2):
+			for floor_index: int in range(3):
 				for window_index: int in range(3):
-					var w := base+Vector3(-side*2.83,1.1+floor_index*2.15,-3.1+window_index*3.0)
+					var w := base+Vector3(-side*2.83,0.8+floor_index*1.65,-3.1+window_index*3.0)
 					_box(Vector3(0.08,1.4,1.0),w,Color("#31506b"),false)
+					for s: float in [-1.0,1.0]:
+						_box(Vector3(0.13,1.45,0.26),w+Vector3(-side*0.08,0,s*0.63),Color("#416c60"),false)
+					_box(Vector3(0.13,0.13,1.22),w+Vector3(-side*0.08,0.73,0),Color("#ead5ad"),false)
 					_box(Vector3(0.16,0.15,1.35),w-Vector3.UP*0.76,Color("#e5d8c1"),false)
+			_box(Vector3(0.24,0.2,9.9),base+Vector3(-side*2.83,2.0,0),Color("#dbc8ae"),false)
+			_box(Vector3(0.25,0.22,9.9),base+Vector3(-side*2.83,h-1.1,0),Color("#dbc8ae"),false)
+			_box(Vector3(0.12,2.0,1.25),base+Vector3(-side*2.85,0.0,0),Color("#654638"),false)
 			if i%24 == 0:
 				var pole := track.point(d,side*4.5)
 				_box(Vector3(0.12,2.4,0.12),pole+Vector3.UP*1.2,Color("#304352"),false)
@@ -209,7 +236,11 @@ func _decor() -> void:
 	for d: float in [15.0,122.0,197.0]:
 		for side: float in [-1.0,1.0]:
 			_box(Vector3(0.85,5.8,1.8),track.point(d,side*5.0)+Vector3.UP*2.9,Color("#c9ae91"),false)
-		_box(Vector3(10.8,0.85,1.8),track.point(d)+Vector3.UP*5.6,Color("#c9ae91"),false)
+		# Segmented masonry arch, with clear opening above the rider.
+		for segment: int in range(17):
+			var angle: float = PI*float(segment)/16.0
+			var arch_point := track.point(d)+Vector3(cos(angle)*5.0,3.1+sin(angle)*2.9,0)
+			_box(Vector3(0.9,0.68,1.8),arch_point,Color("#b89c80") if segment%2==0 else Color("#d0b79c"),false)
 
 func _hazard(d: float, side: float, boat: bool) -> void:
 	var p := track.point(d,side)
@@ -236,3 +267,45 @@ func _boost(d: float) -> void:
 		if body == player:
 			player.launch()
 	)
+
+func _add_coins() -> void:
+	var coin_mesh := CylinderMesh.new()
+	coin_mesh.top_radius = 0.24
+	coin_mesh.bottom_radius = 0.24
+	coin_mesh.height = 0.085
+	coin_mesh.radial_segments = 16
+	var gold := StandardMaterial3D.new()
+	gold.albedo_color = Color("#ffca43")
+	gold.metallic = 0.55
+	gold.roughness = 0.3
+	gold.emission_enabled = true
+	gold.emission = Color("#80500d")
+	coin_mesh.material = gold
+	var sphere := SphereShape3D.new()
+	sphere.radius = 0.55
+	for section: int in range(6):
+		var start: float = Track.CHECKPOINTS[section]+10.0
+		var side: float = -1.65 if section%2==0 else 1.65
+		for j: int in range(6):
+			var d: float = start+float(j)*2.0
+			var pickup := Area3D.new()
+			pickup.collision_layer = 0
+			pickup.collision_mask = 2
+			add_child(pickup)
+			pickup.position = track.point(d,side)+Vector3.UP*0.7
+			var shape := CollisionShape3D.new()
+			shape.shape = sphere
+			pickup.add_child(shape)
+			var mesh := MeshInstance3D.new()
+			mesh.mesh = coin_mesh
+			mesh.rotation.x = PI/2.0
+			pickup.add_child(mesh)
+			pickups.append(pickup)
+			pickup.body_entered.connect(_collect.bind(pickup))
+
+func _collect(body: Node3D, pickup: Area3D) -> void:
+	if body != player or player.ended or pickup.is_queued_for_deletion(): return
+	coins += 1
+	audio.play_event("coin")
+	hud.flash("+1 pièce")
+	pickup.queue_free()

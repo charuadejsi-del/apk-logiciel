@@ -1,6 +1,7 @@
 extends CharacterBody3D
 signal recovered
 signal finished
+signal launched
 const Controls = preload("res://scripts/gameplay/input_controller.gd")
 const Track = preload("res://scripts/gameplay/track_geometry.gd")
 var controls: Controls
@@ -26,7 +27,9 @@ func _make_rider() -> void:
 	var ring := TorusMesh.new()
 	ring.inner_radius = 0.32
 	ring.outer_radius = 0.77
-	_piece(ring, Vector3(0,-0.34,0), Color("#147be8"))
+	ring.rings = 32
+	ring.ring_segments = 16
+	_piece(ring, Vector3(0,-0.34,0), Color("#0566c5"))
 	var seat := CylinderMesh.new()
 	seat.top_radius = 0.34
 	seat.bottom_radius = 0.34
@@ -34,28 +37,40 @@ func _make_rider() -> void:
 	_piece(seat, Vector3(0,-0.36,0), Color("#153f78"))
 	var torso := CapsuleMesh.new()
 	torso.radius = 0.22
-	torso.height = 0.65
-	_piece(torso, Vector3(0,0.12,0.06), Color("#ef7431"))
+	torso.height = 0.53
+	_piece(torso, Vector3(0,0.05,0.12), Color("#ef7431"))
 	var head := SphereMesh.new()
 	head.radius = 0.19
 	head.height = 0.38
-	_piece(head, Vector3(0,0.55,0.03), Color("#f3bc8b"))
+	_piece(head, Vector3(0,0.43,0.08), Color("#f3bc8b"))
 	var helmet := SphereMesh.new()
 	helmet.radius = 0.20
 	helmet.height = 0.25
-	_piece(helmet, Vector3(0,0.65,0.03), Color("#12344a"))
+	_piece(helmet, Vector3(0,0.52,0.08), Color("#12344a"))
 	for side: float in [-1.0,1.0]:
 		var leg := CapsuleMesh.new()
 		leg.radius = 0.10
 		leg.height = 0.52
 		var limb := _piece(leg, Vector3(side*0.16,-0.19,-0.27), Color("#243d63"))
 		limb.rotation.x = 1.3
+		var arm := CapsuleMesh.new()
+		arm.radius = 0.085
+		arm.height = 0.40
+		var sleeve := _piece(arm,Vector3(side*0.28,0.03,-0.08),Color("#df562b"))
+		sleeve.rotation.x = 1.25
+		sleeve.rotation.z = side*0.35
+		var boot := SphereMesh.new()
+		boot.radius = 0.12
+		boot.height = 0.24
+		var shoe := _piece(boot,Vector3(side*0.16,-0.19,-0.48),Color("#162736"))
+		shoe.scale.z = 1.5
 
 func _piece(mesh: Mesh, at: Vector3, color: Color) -> MeshInstance3D:
 	var item := MeshInstance3D.new()
 	item.mesh = mesh
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = color
+	mat.roughness = 0.45
 	item.material_override = mat
 	visual.add_child(item)
 	item.position = at
@@ -96,6 +111,8 @@ func _physics_process(delta: float) -> void:
 			return
 	distance = -global_position.z
 	offset = global_position.x-track.center_at(distance)
+	visual.position.y = 0.035*sin(float(Time.get_ticks_msec())*0.012) if water_mode else 0.0
+	visual.rotation.x = lerpf(visual.rotation.x,clampf(-velocity.y*0.035,-0.24,0.24),minf(delta*6.0,1.0))
 	visual.rotation.y = atan2(-tangent.x,-tangent.z)
 	visual.rotation.z = lerpf(visual.rotation.z, -lateral * 0.055 + (offset*0.08 if track.sector(distance)==5 else 0.0), minf(delta*8.0,1.0))
 	if global_position.y < track.height_at(distance)-4.0 or absf(offset)>6.0:
@@ -118,6 +135,7 @@ func launch() -> void:
 	speed = 24.0
 	launch_pending = true
 	launch_count += 1
+	launched.emit()
 
 func recover() -> void:
 	if ended:
