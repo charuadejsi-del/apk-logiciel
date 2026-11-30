@@ -13,3 +13,5 @@ Aucun asset tiers ; géométrie et shader originaux provisoires. La vidéo MP4 n
 
 ### Diagnostic export Android
 La CI exporte d'abord un APK non signé intermédiaire, puis aligne et signe avec les outils Android 34.0.0 et valide signature, alignement et identifiant. Seul le fichier signé final est publié. Les logs export et signature sont conservés même en cas d'échec. Clé debug temporaire par exécution : désinstaller une ancienne version si Android signale un conflit de signature (efface les données de test).
+
+L'export Android standard utilise les valeurs SDK du template officiel Godot 4.3. Ne pas définir gradle_build/min_sdk ni gradle_build/target_sdk tant que gradle_build/use_gradle_build=false. Les valeurs effectives sont vérifiées par aapt lors de l'export.
