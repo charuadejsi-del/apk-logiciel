@@ -34,54 +34,81 @@ func _ready() -> void:
 	_make_rider()
 
 func _make_rider() -> void:
+	# Original winter sports rider: seated silhouette, padded clothing and inflatable tube.
+	var navy := Color("#152b45")
+	var orange := Color("#f47724")
+	var gold := Color("#ffba45")
 	var ring := TorusMesh.new()
-	ring.inner_radius = 0.32
-	ring.outer_radius = 0.77
-	ring.rings = 32
-	ring.ring_segments = 16
-	_piece(ring, Vector3(0,-0.34,0), Color("#0566c5"))
-	var seat := CylinderMesh.new()
-	seat.top_radius = 0.34
-	seat.bottom_radius = 0.34
-	seat.height = 0.12
-	_piece(seat, Vector3(0,-0.36,0), Color("#153f78"))
-	var torso := CapsuleMesh.new()
-	torso.radius = 0.22
-	torso.height = 0.53
-	_piece(torso, Vector3(0,0.05,0.12), Color("#ef7431"))
-	var head := SphereMesh.new()
-	head.radius = 0.19
-	head.height = 0.38
-	_piece(head, Vector3(0,0.43,0.08), Color("#f3bc8b"))
-	var helmet := SphereMesh.new()
-	helmet.radius = 0.20
-	helmet.height = 0.25
-	_piece(helmet, Vector3(0,0.52,0.08), Color("#12344a"))
+	ring.inner_radius = 0.34
+	ring.outer_radius = 0.79
+	ring.rings = 40
+	ring.ring_segments = 20
+	var tube := _piece(ring, Vector3(0,-0.34,0), Color("#0866d8"), "tube")
+	tube.scale.y = 0.84
+	_disc(Vector3(0,-0.36,0),0.35,0.12,navy,"tube")
+	for i: int in range(8):
+		var a: float = TAU*float(i)/8.0
+		var patch := _ellipsoid(Vector3(cos(a)*0.66,-0.20,sin(a)*0.66),Vector3(0.16,0.035,0.07),Color("#d0eaff"),"tube")
+		patch.rotation.y = -a
 	for side: float in [-1.0,1.0]:
-		var leg := CapsuleMesh.new()
-		leg.radius = 0.10
-		leg.height = 0.52
-		var limb := _piece(leg, Vector3(side*0.16,-0.19,-0.27), Color("#243d63"))
-		limb.rotation.x = 1.3
-		var arm := CapsuleMesh.new()
-		arm.radius = 0.085
-		arm.height = 0.40
-		var sleeve := _piece(arm,Vector3(side*0.28,0.03,-0.08),Color("#df562b"))
-		sleeve.rotation.x = 1.25
-		sleeve.rotation.z = side*0.35
-		var boot := SphereMesh.new()
-		boot.radius = 0.12
-		boot.height = 0.24
-		var shoe := _piece(boot,Vector3(side*0.16,-0.19,-0.48),Color("#162736"))
-		shoe.scale.z = 1.5
+		var grip := TorusMesh.new()
+		grip.inner_radius = 0.065
+		grip.outer_radius = 0.12
+		grip.rings = 12
+		grip.ring_segments = 8
+		_piece(grip,Vector3(side*0.55,-0.10,-0.10),navy,"tube")
+	_ellipsoid(Vector3(0,0.055,0.12),Vector3(0.25,0.32,0.18),orange,"torso")
+	_ellipsoid(Vector3(0,-0.15,0.12),Vector3(0.24,0.13,0.20),navy,"torso")
+	# Quilted jacket, high collar, a contrasting backpack visible from the chase camera.
+	_ellipsoid(Vector3(0,0.21,0.25),Vector3(0.21,0.19,0.105),Color("#29495f"),"torso")
+	for i: int in range(3):
+		_ellipsoid(Vector3(0,0.08+float(i)*0.10,0.36),Vector3(0.16,0.018,0.012),Color("#648294"),"torso")
+	_ellipsoid(Vector3(0,0.29,0.09),Vector3(0.19,0.085,0.15),gold,"torso")
+	_ellipsoid(Vector3(0,0.43,0.08),Vector3(0.17,0.20,0.17),Color("#d89b71"),"torso")
+	_ellipsoid(Vector3(0,0.51,0.09),Vector3(0.205,0.17,0.20),navy,"torso")
+	_ellipsoid(Vector3(0,0.56,0.11),Vector3(0.065,0.13,0.193),Color("#e8eef0"),"torso")
+	_ellipsoid(Vector3(0,0.45,-0.065),Vector3(0.18,0.073,0.08),Color("#142838"),"torso")
+	_ellipsoid(Vector3(0,0.46,-0.123),Vector3(0.145,0.048,0.025),Color("#57c6ed"),"torso")
+	for side: float in [-1.0,1.0]:
+		var suffix: String = "_l" if side<0.0 else "_r"
+		var leg_group: String = "leg"+suffix
+		var arm_group: String = "arm"+suffix
+		var leg := _ellipsoid(Vector3(side*0.165,-0.16,-0.22),Vector3(0.115,0.115,0.27),navy,leg_group)
+		leg.rotation.x = -0.12
+		_ellipsoid(Vector3(side*0.165,-0.12,-0.36),Vector3(0.115,0.09,0.12),Color("#45627b"),leg_group)
+		_ellipsoid(Vector3(side*0.165,-0.18,-0.51),Vector3(0.13,0.11,0.19),Color("#18232e"),leg_group)
+		_ellipsoid(Vector3(side*0.165,-0.255,-0.54),Vector3(0.13,0.027,0.18),Color("#82919c"),leg_group)
+		var sleeve := _ellipsoid(Vector3(side*0.28,0.07,0.0),Vector3(0.10,0.105,0.20),orange,arm_group)
+		sleeve.rotation.y = -side*0.28
+		_ellipsoid(Vector3(side*0.36,-0.015,-0.18),Vector3(0.085,0.08,0.15),gold,arm_group)
+		_ellipsoid(Vector3(side*0.43,-0.09,-0.27),Vector3(0.10,0.075,0.10),navy,arm_group)
 
-func _piece(mesh: Mesh, at: Vector3, color: Color) -> MeshInstance3D:
+func _ellipsoid(at: Vector3, dimensions: Vector3, color: Color, group: String) -> MeshInstance3D:
+	var sphere := SphereMesh.new()
+	sphere.radius = 0.5
+	sphere.height = 1.0
+	sphere.radial_segments = 16
+	sphere.rings = 8
+	var item := _piece(sphere,at,color,group)
+	item.scale = dimensions*2.0
+	return item
+
+func _disc(at: Vector3, radius: float, height: float, color: Color, group: String) -> void:
+	var mesh := CylinderMesh.new()
+	mesh.top_radius = radius
+	mesh.bottom_radius = radius
+	mesh.height = height
+	mesh.radial_segments = 24
+	_piece(mesh,at,color,group)
+
+func _piece(mesh: Mesh, at: Vector3, color: Color, group: String) -> MeshInstance3D:
 	var item := MeshInstance3D.new()
 	item.mesh = mesh
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = color
-	mat.roughness = 0.45
+	mat.roughness = 0.32 if group=="tube" else 0.72
 	item.material_override = mat
+	item.set_meta("crash_group",group)
 	visual.add_child(item)
 	item.position = at
 	return item
