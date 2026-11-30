@@ -1,0 +1,69 @@
+extends SceneTree
+const Level = preload("res://scripts/core/level.gd")
+const Track = preload("res://scripts/gameplay/track_geometry.gd")
+const Controls = preload("res://scripts/gameplay/input_controller.gd")
+var failures: int = 0
+func _initialize() -> void:
+	call_deferred("_run")
+func check(value: bool, message: String) -> void:
+	if not value:
+		failures += 1
+		push_error(message)
+	else:
+		print("PASS: ",message)
+func _run() -> void:
+	var geom := Track.new()
+	check(geom.sector(0.0)==0 and geom.sector(155.0)==3 and geom.sector(325.0)==5,"six-sector geometry boundaries")
+	check(absf(geom.height_at(155.001)-geom.height_at(154.999))<0.01,"canal entrance continuous")
+	check(absf(geom.height_at(260.001)-geom.height_at(259.999))<0.01,"canal exit continuous")
+	check(geom.bank_at(370.0,4.0)>1.0,"curved ice cross-section")
+	var input := Controls.new()
+	root.add_child(input)
+	var touch := InputEventScreenTouch.new()
+	touch.index=0
+	touch.pressed=true
+	input._unhandled_input(touch)
+	var drag := InputEventScreenDrag.new()
+	drag.index=0
+	drag.relative=Vector2(100.0,0.0)
+	input._unhandled_input(drag)
+	check(input.axis()>0.0,"touch steering")
+	var other := InputEventScreenTouch.new()
+	other.index=1
+	other.pressed=true
+	input._unhandled_input(other)
+	check(input.finger==0,"second finger ignored")
+	touch.pressed=false
+	input._unhandled_input(touch)
+	check(input.finger==-1 and input.axis()==0.0,"touch release")
+	input.queue_free()
+	var level := (load("res://scenes/levels/Level_01.tscn") as PackedScene).instantiate() as Level
+	root.add_child(level)
+	await physics_frame
+	var player := level.player
+	var sectors: Dictionary = {}
+	for frame: int in range(4800):
+		await physics_frame
+		sectors[geom.sector(-player.position.z)] = true
+		if player.ended:
+			break
+	check(player.ended,"full neutral descent reaches finish")
+	check(sectors.size()==6,"all six sectors visited")
+	check(player.launch_count>=3,"three boost zones triggered")
+	check(level.retries==0,"neutral path without forced collisions")
+	if player.ended:
+		print("TIME: ",level.elapsed)
+	level.queue_free()
+	await process_frame
+	var recovery_level := (load("res://scenes/levels/Level_01.tscn") as PackedScene).instantiate() as Level
+	root.add_child(recovery_level)
+	await physics_frame
+	var rider := recovery_level.player
+	rider.global_position = geom.point(10.0)+Vector3.DOWN*10.0
+	for frame: int in range(6):
+		await physics_frame
+	check(recovery_level.retries>=1 and rider.position.y>geom.height_at(2.0),"fall recovers to checkpoint")
+	recovery_level.queue_free()
+	await process_frame
+	print("FAILURES: ",failures)
+	quit(0 if failures==0 else 1)

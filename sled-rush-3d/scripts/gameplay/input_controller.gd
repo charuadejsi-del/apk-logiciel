@@ -1,7 +1,7 @@
 extends Node
 var finger: int = -1
 var steer: float = 0.0
-func _input(event: InputEvent) -> void:
+func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch:
 		if event.pressed and finger == -1:
 			finger = event.index
@@ -12,9 +12,11 @@ func _input(event: InputEvent) -> void:
 	elif event is InputEventScreenDrag and event.index == finger:
 		steer = clampf(steer + event.relative.x / maxf(get_viewport().get_visible_rect().size.x, 1.0) * 5.0, -1.0, 1.0)
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
-		finger = -1
-		steer = 0.0
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_APPLICATION_PAUSED:
+		reset()
+func reset() -> void:
+	finger = -1
+	steer = 0.0
 func axis() -> float:
 	if finger != -1:
 		return steer

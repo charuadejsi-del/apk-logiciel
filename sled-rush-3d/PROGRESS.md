@@ -1,6 +1,6 @@
 # Journal de production
-## 2026-11-30 — Partie 1
-Branche dédiée créée depuis main, aucun changement sur les autres branches. Cahier des charges V2 (29 pages) analysé ; MP4 absent de la conversation actuelle. Captures du PDF disponibles.
-Premier lot : projet, contrôleur tactile, scène joueur, caméra indépendante, piste courbe et pente, rampe, obstacles, checkpoint, HUD et preset Android.
-Choix provisoires : Godot 4.3 minimum, Compatibility, géométrie primitive originale, parcours court 156 m. Les six secteurs complets, eau et half-pipe restent à développer avant recette du jalon M1.
-Tests moteur et Android non exécutés : environnement local sans Godot ni adb. Vérification du code et essais réels requis. Aucun APK produit. Aucun accord utilisateur enregistré. Statut : en développement, partie 1 uniquement.
+## 2026-11-30 — Partie 1, fondations
+Branche indépendante depuis main (1b521588354699f9abf4bb4cfdae4f14a9d2f36f). 13 fichiers de fondation enregistrés au commit 1eaa5a3abaf5bde52914c6800524533e81275739. Cahier des charges V2 (29 pages) analysé ; MP4 non joint. Aucun autre logiciel modifié.
+## Partie 1, extension et recette
+Piste de 420 m, six secteurs, surface d'eau arcade avec shader, half-pipe géométrique, obstacles, boosts et checkpoints. Géométrie et contrôleur séparés, décors originaux primitifs instanciés par lots, caméra indépendante, HUD, test automatisé et workflow Android dédiés.
+Choix provisoires : Godot 4.3-stable, Compatibility, eau supportée par collider, pas de modèle hydrodynamique ni mode half-pipe avancé (partie 2), modèles primitifs. Aucun APK validé localement. Environnement local sans Godot/SDK, téléchargement du moteur impossible (DNS). CI à vérifier ; recette manuelle Android indispensable. Pas d'autorisation de passer en partie 2. Statut : en développement / recette.

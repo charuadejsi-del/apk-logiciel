@@ -2,13 +2,18 @@ extends CharacterBody3D
 signal recovered
 signal finished
 const Controls = preload("res://scripts/gameplay/input_controller.gd")
-var controls: Node
+const Track = preload("res://scripts/gameplay/track_geometry.gd")
+var controls: Controls
 var speed: float = 8.0
 var lateral: float = 0.0
 var checkpoint: Vector3
 var ended: bool = false
 var boost_time: float = 0.0
-var track: Node3D
+var track: Track
+var launch_pending: bool = false
+var water_mode: bool = false
+var launch_count: int = 0
+var checkpoint_index: int = 0
 @onready var visual: Node3D = $VisualRoot
 
 func _ready() -> void:
@@ -60,48 +65,68 @@ func _physics_process(delta: float) -> void:
 	if ended or track == null:
 		return
 	var distance: float = -global_position.z
-	var grip: float = 5.0
-	if distance > 72.0 and distance < 116.0:
-		grip = 2.0
+	var offset: float = global_position.x - track.center_at(distance)
+	water_mode = track.sector(distance) == 3
 	var direction: float = controls.axis()
-	lateral = move_toward(lateral, direction * 8.0, delta * grip * 5.0)
+	lateral = move_toward(lateral, direction * 8.0, delta * track.grip_at(distance))
 	boost_time = maxf(0.0, boost_time - delta)
-	speed = move_toward(speed, 26.0 if boost_time > 0.0 else 14.0, delta * 7.0)
+	var cruise: float = 15.0 if water_mode else 14.0
+	speed = move_toward(speed, 28.0 if boost_time > 0.0 else cruise, delta * (7.0 if speed < cruise or boost_time > 0.0 else 12.0))
 	var tangent: Vector3 = track.tangent_at(distance)
-	var right := Vector3(-tangent.z,0,tangent.x)
-	var motion := tangent * speed + right * lateral * (1.0 if is_on_floor() else 0.35)
-	velocity.x = motion.x
-	velocity.z = motion.z
-	if not is_on_floor():
+	var on_ground: bool = is_on_floor()
+	# Feed-forward tangent, with no lane snapping. Gravity on the bank is represented by the real surface.
+	var forward_x: float = tangent.x / maxf(-tangent.z,0.01) * speed
+	velocity.x = forward_x + lateral * (1.0 if on_ground else 0.35)
+	if absf(direction) < 0.01 and absf(lateral) < 0.1:
+		velocity.x -= offset * (0.22 if on_ground else 0.03)
+	velocity.z = -speed
+	if launch_pending:
+		velocity.y = 8.5
+		launch_pending = false
+	elif not on_ground:
 		velocity.y -= 18.0 * delta
-	elif velocity.y <= 0.0:
-		velocity.y = -0.5
+	else:
+		velocity.y = -0.6
 	move_and_slide()
 	for i: int in range(get_slide_collision_count()):
 		var hit := get_slide_collision(i)
-		if hit.get_collider().is_in_group("hazards"):
+		var collider := hit.get_collider() as Node
+		if collider != null and collider.is_in_group("hazards"):
 			recover()
 			return
+	distance = -global_position.z
+	offset = global_position.x-track.center_at(distance)
 	visual.rotation.y = atan2(-tangent.x,-tangent.z)
-	visual.rotation.z = lerpf(visual.rotation.z, -lateral * 0.055, minf(delta * 8.0,1.0))
-	if global_position.y < track.height_at(distance) - 5.0 or absf(global_position.x - track.center_at(distance)) > 7.0:
+	visual.rotation.z = lerpf(visual.rotation.z, -lateral * 0.055 + (offset*0.08 if track.sector(distance)==5 else 0.0), minf(delta*8.0,1.0))
+	if global_position.y < track.height_at(distance)-4.0 or absf(offset)>6.0:
 		recover()
-	elif distance >= track.length:
+		return
+	if distance >= Track.LENGTH:
 		ended = true
 		velocity = Vector3.ZERO
 		finished.emit()
+		return
+	for i: int in range(checkpoint_index+1,Track.CHECKPOINTS.size()):
+		if distance >= Track.CHECKPOINTS[i] and on_ground:
+			checkpoint_index = i
+			checkpoint = track.point(Track.CHECKPOINTS[i])+Vector3.UP*0.65
 
 func launch() -> void:
-	if boost_time > 0.0:
+	if boost_time > 0.0 or ended:
 		return
 	boost_time = 1.4
 	speed = 24.0
-	velocity.y = 8.5
+	launch_pending = true
+	launch_count += 1
 
 func recover() -> void:
+	if ended:
+		return
 	global_position = checkpoint
 	velocity = Vector3.ZERO
 	speed = 8.0
 	lateral = 0.0
 	boost_time = 0.0
+	launch_pending = false
+	controls.reset()
 	recovered.emit()
