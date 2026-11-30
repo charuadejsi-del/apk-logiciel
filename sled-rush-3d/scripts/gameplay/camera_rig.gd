@@ -10,13 +10,24 @@ var initialized: bool = false
 var shake: float = 0.0
 var look_target := Vector3.ZERO
 var clearance := SphereShape3D.new()
+var _pose_prev := Transform3D.IDENTITY
+var _pose_curr := Transform3D.IDENTITY
+var _has_pose := false
+var interpolate := true
 
 func _ready() -> void:
 	clearance.radius = 0.35
 
+func _process(_delta: float) -> void:
+	if not interpolate or not is_physics_processing() or not _has_pose:
+		return
+	global_transform = _pose_prev.interpolate_with(_pose_curr, Engine.get_physics_interpolation_fraction())
+
 func _physics_process(delta: float) -> void:
 	if not is_instance_valid(target) or track == null:
 		return
+	if _has_pose:
+		global_transform = _pose_curr
 	var distance := track.distance_at(target.global_position.z)
 	var crashing := is_instance_valid(target.crash_rig) and is_instance_valid(target.crash_rig.torso)
 	var anchor := target.global_position + Vector3.UP * 0.65
@@ -40,6 +51,9 @@ func _physics_process(delta: float) -> void:
 	initialized = true
 	if global_position.distance_squared_to(look_target) > 0.001:
 		look_at(look_target, Vector3.UP)
+	_pose_prev = global_transform if snap or not _has_pose else _pose_curr
+	_pose_curr = global_transform
+	_has_pose = true
 
 	shake = move_toward(shake, 0.0, delta * 0.8)
 	h_offset = sin(float(Time.get_ticks_msec()) * 0.052) * shake

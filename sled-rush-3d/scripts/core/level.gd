@@ -127,6 +127,7 @@ func _ready() -> void:
 func start_race() -> void:
 	waiting_for_start = false
 	player.controls.reset()
+	player.snap_interpolation()
 	player.set_physics_process(true)
 	camera.set_physics_process(true)
 	hud.show()
@@ -282,6 +283,31 @@ func _environment() -> void:
 	sun.shadow_normal_bias = 1.25
 	sun.directional_shadow_blend_splits = true
 	add_child(sun)
+
+## Forces every material, particle process shader and shadow variant of this level to be
+## drawn once (behind an opaque overlay) so the GLES3 driver compiles them before the ride.
+## Without it each first appearance compiles mid-race: measured 330–540 ms freezes.
+var _prewarm_state: Array = []
+func prewarm_begin() -> void:
+	_prewarm_state.clear()
+	for node: Node in find_children("*", "GeometryInstance3D", true, false):
+		var geo := node as GeometryInstance3D
+		_prewarm_state.append([geo, geo.extra_cull_margin, geo.visible])
+		geo.extra_cull_margin = 16384.0
+		geo.visible = true
+		if geo is GPUParticles3D:
+			(geo as GPUParticles3D).emitting = true
+
+func prewarm_end() -> void:
+	for entry: Array in _prewarm_state:
+		var geo := entry[0] as GeometryInstance3D
+		if not is_instance_valid(geo):
+			continue
+		geo.extra_cull_margin = entry[1]
+		geo.visible = entry[2]
+		if geo is GPUParticles3D:
+			(geo as GPUParticles3D).emitting = false
+	_prewarm_state.clear()
 
 func _apply_quality(low: bool) -> void:
 	Engine.max_fps = 30 if low else 60

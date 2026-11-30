@@ -26,6 +26,11 @@ var water_mode: bool = false
 var launch_count: int = 0
 var checkpoint_index: int = 0
 var tube_material: StandardMaterial3D
+# Render-side interpolation between physics ticks (Godot 4.3 has no 3D physics interpolation).
+var _tick_prev := Vector3.ZERO
+var _tick_curr := Vector3.ZERO
+var _bob := 0.0
+var interpolate := true
 @onready var visual: Node3D = $VisualRoot
 
 func _ready() -> void:
@@ -33,6 +38,21 @@ func _ready() -> void:
 	add_child(controls)
 	checkpoint = position
 	_make_rider()
+	snap_interpolation()
+
+func snap_interpolation() -> void:
+	_tick_prev = global_position if is_inside_tree() else position
+	_tick_curr = _tick_prev
+
+func shown_position() -> Vector3:
+	return visual.global_position
+
+func _process(_delta: float) -> void:
+	if not interpolate or not is_physics_processing() or crash_time > 0.0:
+		visual.position.y = _bob
+		return
+	var fraction := Engine.get_physics_interpolation_fraction()
+	visual.position = Vector3(0.0, _bob, 0.0) + (_tick_prev.lerp(_tick_curr, fraction) - global_position)
 
 func _make_rider() -> void:
 	# Original winter sports rider: seated silhouette, padded clothing and inflatable tube.
@@ -116,7 +136,10 @@ func _piece(mesh: Mesh, at: Vector3, color: Color, group: String) -> MeshInstanc
 	return item
 
 func _physics_process(delta: float) -> void:
+	_tick_prev = _tick_curr
+	_tick_curr = global_position
 	if ended or track == null:
+		_tick_prev = global_position
 		return
 	if crash_time > 0.0:
 		crash_time -= delta
@@ -155,7 +178,8 @@ func _physics_process(delta: float) -> void:
 			return
 	distance = track.distance_at(global_position.z)
 	offset = global_position.x-track.center_at(distance)
-	visual.position.y = 0.035*sin(float(Time.get_ticks_msec())*0.012) if water_mode else 0.0
+	_bob = 0.035*sin(float(Time.get_ticks_msec())*0.012) if water_mode else 0.0
+	_tick_curr = global_position
 	visual.rotation.x = lerpf(visual.rotation.x,clampf(-velocity.y*0.035,-0.24,0.24),minf(delta*6.0,1.0))
 	visual.rotation.y = atan2(-tangent.x,-tangent.z)
 	visual.rotation.z = lerpf(visual.rotation.z, -lateral * 0.055 + (offset*0.08 if track.sector(distance)==5 else 0.0), minf(delta*8.0,1.0))
@@ -215,6 +239,8 @@ func recover() -> void:
 	in_jump = false
 	airborne_ticks = 0
 	global_position = checkpoint
+	snap_interpolation()
+	visual.position = Vector3.ZERO
 	velocity = Vector3.ZERO
 	speed = START_SPEED
 	lateral = 0.0

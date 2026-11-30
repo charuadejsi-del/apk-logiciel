@@ -64,7 +64,13 @@ func _process(_delta: float) -> void:
 	var sector := rider.track.sector(d)
 	var palette: Array[Color] = [Color("#a5a096"), Color("#e4edf6"), Color("#a6b4bf"),
 		Color("#83d4d8"), Color("#e4edf6"), Color("#8fc3e7")]
-	material.color = palette[sector]
-	material.spread = 43.0 if rider.water_mode else 24.0
+	# Material writes are only issued on change: they are not free on mobile GLES3.
+	if material.color != palette[sector]:
+		material.color = palette[sector]
+	var spread := 43.0 if rider.water_mode else 24.0
+	if material.spread != spread:
+		material.spread = spread
 	wake.emitting = particles.emitting and rider.water_mode
-	material.initial_velocity_max=12.0 if rider.boost_time>0.0 else 8.0
+	var burst := 12.0 if rider.boost_time > 0.0 else 8.0
+	if material.initial_velocity_max != burst:
+		material.initial_velocity_max = burst
