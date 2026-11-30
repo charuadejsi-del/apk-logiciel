@@ -7,7 +7,8 @@ const Level = preload("res://scripts/core/level.gd")
 const Opening = preload("res://scripts/venice/opening_shot.gd")
 const Records = preload("res://scripts/core/venice_records.gd")
 const Campaign = preload("res://scripts/campaign/campaign.gd")
-const CREDIT := "powerd by Fares"
+const LogoIntro = preload("res://scripts/ui/logo_intro.gd")
+const CREDIT := "Powerd by Fares Kahoul"
 const SPLASH_COLOR := Color(0.043, 0.098, 0.176, 1)
 const COUNTDOWN_SECONDS := 3.0
 const INPUT_GUARD := 0.35
@@ -21,6 +22,9 @@ var guard := 0.0
 var frames := 0
 var level: Level
 var opening: Opening
+var logo: LogoIntro
+var menu_clock := 0.0
+var motif_played := false
 var stage := 0
 var summary: Dictionary = {}
 var muted := false
@@ -64,7 +68,9 @@ func _ready() -> void:
 	muted = level.audio.muted
 	opening = Opening.new()
 	level.add_child(opening)
-	opening.build(level.track, level.player, level.camera)
+	opening.build(level.track, level.player, level.camera, level.streetscape.masonry, level.streetscape.batch.material_ids)
+	logo.pose(0.0)
+	opening.logo_radius = logo.opening_radius
 	opening.pose(0.0)
 	_refresh()
 	_apply_screen()
@@ -82,23 +88,31 @@ func _process(delta: float) -> void:
 				level.prewarm_end()
 				opening.pose(0.0)
 				_change_screen(Screen.INTRO)
-				if not muted:
-					level.audio.play_event("sting")
+				level.audio.play_event("drop")
 		Screen.INTRO:
+			logo.pose(clock)
+			opening.logo_radius = logo.opening_radius
 			opening.pose(clock)
-			veil.color.a = 1.0 - smoothstep(0.0, 0.35, clock)
-			veil_logo.modulate.a = veil.color.a
-			title.modulate.a = smoothstep(Opening.SHOT_3 + 0.2, Opening.SHOT_3 + 0.8, clock)
-			strap.modulate.a = smoothstep(Opening.SHOT_3 + 0.45, Opening.SHOT_3 + 1.0, clock)
-			var sign := smoothstep(Opening.SHOT_3 - 0.1, Opening.SHOT_3 + 0.5, clock)
+			logo.visible = clock < LogoIntro.DIVE_END + 0.05
+			title.modulate.a = smoothstep(Opening.SHOT_3, Opening.SHOT_3 + 0.5, clock)
+			strap.modulate.a = smoothstep(Opening.SHOT_3 + 0.4, Opening.SHOT_3 + 0.9, clock)
+			var sign := smoothstep(Opening.SHOT_3 + 0.1, Opening.SHOT_3 + 0.7, clock)
 			credit.modulate.a = sign
 			credit_band.modulate.a = sign
 			intro_skip.modulate.a = smoothstep(0.4, 0.8, clock)
+			if clock >= Opening.SHOT_3 and not motif_played:
+				motif_played = true
+				level.audio.play_event("motif")
 			if clock >= Opening.DURATION:
 				_show_menu()
 		Screen.MENU, Screen.STAGES:
-			var turn := sin(clock * 0.19) * 0.33
-			_preview(13.0 + turn, 5.8 + turn, 3.8, 22.0)
+			menu_clock += delta
+			if is_instance_valid(opening):
+				opening.pose(Opening.DURATION + menu_clock)
+			else:
+				var turn := sin(menu_clock * 0.19) * 0.33
+				_preview(13.0 + turn, 5.8 + turn, 3.8, 22.0)
+			menu_box.modulate.a = smoothstep(0.0, 0.3, clock)
 		Screen.LOADING:
 			frames += 1
 			if frames == 2:
@@ -151,11 +165,15 @@ func _show_menu() -> void:
 		return
 	if screen == Screen.VEIL and frames >= 1:
 		level.prewarm_end()
+	logo.visible = false
 	if is_instance_valid(opening):
 		opening.finish()
-		opening.queue_free()
-	opening = null
-	_menu_pose()
+		opening.pose(Opening.DURATION)
+	else:
+		_menu_pose()
+	if not motif_played:
+		motif_played = true
+		level.audio.play_event("motif")
 	_change_screen(Screen.MENU)
 
 func _accepting() -> bool:
@@ -202,10 +220,11 @@ func _change_screen(next: Screen) -> void:
 
 func _apply_screen() -> void:
 	var menu := screen == Screen.MENU
-	veil.visible = screen in [Screen.VEIL, Screen.INTRO, Screen.LOADING, Screen.COUNTDOWN]
-	if screen == Screen.VEIL or screen == Screen.LOADING:
+	veil.visible = screen in [Screen.LOADING, Screen.COUNTDOWN]
+	if screen == Screen.LOADING:
 		veil.color.a = 1.0
-	veil_logo.visible = screen in [Screen.VEIL, Screen.INTRO]
+	veil_logo.visible = false
+	logo.visible = screen == Screen.VEIL or (screen == Screen.INTRO and clock < LogoIntro.DIVE_END + 0.05)
 	veil_text.visible = screen in [Screen.LOADING, Screen.COUNTDOWN]
 	veil_text.modulate.a = 1.0
 	shade.visible = menu or screen == Screen.STAGES
@@ -242,7 +261,7 @@ func _create_level(index: int) -> void:
 func _on_stage_finished(index: int, _outcome: Dictionary) -> void:
 	summary = Records.load_summary()
 	if index == Campaign.COUNT - 1:
-		level.audio.play_event("venice")
+		level.audio.play_event("finale")
 		level.hud.result_label.text += "\n\n" + _campaign_report()
 	_refresh()
 
@@ -343,6 +362,8 @@ func _build_interface() -> void:
 	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	overlay.add_child(shade)
 	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	logo = LogoIntro.new()
+	overlay.add_child(logo)
 
 	title = _label("SLED RUSH 3D", 47, Color("#f1f7ff"))
 	overlay.add_child(title)

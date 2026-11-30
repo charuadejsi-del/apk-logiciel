@@ -30,8 +30,10 @@ func _ready() -> void:
 	music.stream = _wave("music",8.0,true)
 	for key: String in ["coin","boost","hit","finish","land"]:
 		clips[key] = _wave(key,0.65 if key!="finish" else 1.6,false)
-	clips["sting"] = _wave("sting", 2.2, false)
-	clips["venice"] = _wave("venice", 3.4, false)
+	clips["drop"] = _wave("drop", 0.7, false)
+	clips["motif"] = _wave("motif", 2.4, false)
+	clips["finale"] = _wave("finale", 4.2, false)
+	clips["bell"] = _wave("bell", 3.0, false)
 	if muted:
 		music.volume_db = -80.0
 		engine.volume_db = -80.0
@@ -103,24 +105,28 @@ func _synth(kind: String, duration: float, looping: bool) -> AudioStreamWAV:
 			"finish":
 				var n: float = notes[mini(int(t*4.0),5)]
 				s = sin(TAU*n*t)*env*0.45
-			"sting":
-				# Opening identity: water lapping under a rising four-bell motif.
-				noise = lerpf(noise, rng.randf_range(-1.0, 1.0), 0.05)
-				s = noise * 0.55 * (0.6 + 0.4 * sin(TAU * 1.7 * t)) * minf(1.0, t * 4.0) * maxf(0.0, 1.0 - t / duration)
-				var bells: Array[float] = [392.0, 523.25, 659.25, 783.99]
-				for b: int in range(4):
-					var start := 0.35 + b * 0.22
+			"drop":
+				# A single water drop: falling chirp then a soft splash.
+				s = sin(TAU * (1400.0 * t - 1500.0 * t * t)) * exp(-t * 22.0) * 0.45
+				noise = lerpf(noise, rng.randf_range(-1.0, 1.0), 0.2)
+				s += noise * exp(-maxf(t - 0.04, 0.0) * 14.0) * 0.25 * (1.0 if t >= 0.04 else 0.0)
+			"motif", "finale":
+				# Signature: three original notes (D5, A5, F#5). The finale repeats them over city bells.
+				var motif: Array[float] = [587.33, 880.0, 739.99]
+				for k: int in range(3):
+					var start := float(k) * 0.34
 					if t >= start:
 						var local := t - start
-						s += (sin(TAU * bells[b] * local) + 0.35 * sin(TAU * bells[b] * 2.01 * local)) * exp(-local * 3.2) * 0.22
-			"venice":
-				# Venice signature for the campaign finale.
-				var tune: Array[float] = [392.0, 493.88, 587.33, 783.99, 659.25, 587.33, 783.99, 987.77]
-				var idx: int = mini(int(t / 0.32), tune.size() - 1)
-				var local := t - float(idx) * 0.32
-				var hold := 1.0 if idx < tune.size() - 1 else 2.2
-				s = (sin(TAU * tune[idx] * local) + 0.3 * sin(TAU * tune[idx] * 2.0 * local)) * exp(-local * 2.6 / hold) * 0.34
-				s += sin(TAU * tune[0] * 0.5 * t) * 0.10 * maxf(0.0, 1.0 - t / duration)
+						var hold := 2.6 if k == 2 else 1.2
+						s += (sin(TAU * motif[k] * local) + 0.32 * sin(TAU * motif[k] * 2.0 * local)
+							+ 0.12 * sin(TAU * motif[k] * 3.0 * local)) * exp(-local * 2.2 / hold) * 0.26
+				if kind == "finale":
+					for k: int in range(4):
+						var start := 1.1 + float(k) * 0.55
+						if t >= start:
+							s += _bell(t - start, [392.0, 329.63, 293.66, 196.0][k]) * 0.20
+			"bell":
+				s = _bell(t, 293.66) * 0.5
 		bytes.encode_s16(i*2,int(clampf(s,-1.0,1.0)*32767.0))
 	var wav := AudioStreamWAV.new()
 	wav.format = AudioStreamWAV.FORMAT_16_BITS
@@ -130,6 +136,15 @@ func _synth(kind: String, duration: float, looping: bool) -> AudioStreamWAV:
 		wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
 		wav.loop_end = count
 	return wav
+
+## Inharmonic partials of a church bell (hum, prime, tierce, quint, nominal).
+static func _bell(local: float, base: float) -> float:
+	var partials: Array[float] = [0.5, 1.0, 1.183, 1.506, 2.0, 2.514]
+	var gains: Array[float] = [0.35, 0.6, 0.45, 0.25, 0.5, 0.2]
+	var out := 0.0
+	for k: int in range(partials.size()):
+		out += sin(TAU * base * partials[k] * local) * gains[k] * exp(-local * (0.9 + k * 0.6))
+	return out * minf(1.0, local * 200.0)
 
 func update_ride(speed: float, sector: int, grounded: bool, turbo: bool, finished: bool) -> void:
 	if engine == null:

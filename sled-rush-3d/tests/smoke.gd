@@ -169,10 +169,10 @@ func _verify_start_flow() -> void:
 	var app := load("res://scenes/ui/Main.tscn").instantiate() as App
 	root.add_child(app)
 	await process_frame
-	check(app.screen == App.Screen.VEIL and app.veil.visible, "cold boot starts behind the splash-coloured veil")
+	check(app.screen == App.Screen.VEIL and app.logo.visible and app.logo.veil.visible, "cold boot shows the splash logo layers at rest")
 	for frame: int in range(8):
 		await process_frame
-	check(app.screen == App.Screen.INTRO and app.intro_skip.visible and app.credit.text == "powerd by Fares", "cold boot plays a skippable intro")
+	check(app.screen == App.Screen.INTRO and app.intro_skip.visible and app.credit.text == "Powerd by Fares Kahoul", "cold boot plays a skippable intro")
 	app.intro_skip.pressed.emit()
 	check(app.screen == App.Screen.INTRO, "skip ignores a tap in the first 0.3 s")
 	await create_timer(0.4).timeout
