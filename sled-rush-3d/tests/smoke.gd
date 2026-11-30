@@ -41,6 +41,12 @@ func _run() -> void:
 	root.add_child(level)
 	await physics_frame
 	var player := level.player
+	check(player.visual.get_child_count()>=30,"detailed winter rider meshes")
+	var groups: Dictionary = {}
+	for part: Node in player.visual.get_children():
+		groups[str(part.get_meta("crash_group",""))]=true
+	check(groups.size()==6 and groups.has("tube") and groups.has("torso"),"six anatomical crash groups")
+	check(is_equal_approx(player.START_SPEED,15.0) and is_equal_approx(player.CRUISE_SPEED,25.0) and is_equal_approx(player.TURBO_SPEED,42.0),"original ride speeds preserved")
 	var sectors: Dictionary = {}
 	var peak: float = 0.0
 	for frame: int in range(4800):
@@ -69,6 +75,10 @@ func _run() -> void:
 	check(recovery_level.retries>=1 and rider.position.y>geom.height_at(2.0),"fall recovers to checkpoint")
 	rider.crash(Vector3(0,0,-25))
 	check(is_instance_valid(rider.crash_rig) and not rider.visual.visible,"physical ejection separates rider from tube")
+	var rigid_count: int = 0
+	for node: Node in rider.crash_rig.get_children():
+		if node is RigidBody3D: rigid_count+=1
+	check(rigid_count==6,"rider details share six physical bodies")
 	for frame: int in range(90):
 		await physics_frame
 	check(rider.crash_time<=0.0 and rider.visual.visible and not is_instance_valid(rider.crash_rig),"ejection ends with checkpoint recovery")
