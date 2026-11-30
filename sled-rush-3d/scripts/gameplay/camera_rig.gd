@@ -13,7 +13,7 @@ func _physics_process(delta: float) -> void:
 	if is_instance_valid(target.crash_rig) and is_instance_valid(target.crash_rig.torso):
 		anchor = target.crash_rig.torso.global_position
 		shake = maxf(shake,0.15)
-	var desired := anchor - tangent * 7.0 + Vector3.UP * 2.7
+	var desired := anchor - tangent * 6.6 + Vector3.UP * 2.6
 	var query := PhysicsRayQueryParameters3D.create(anchor, desired, 1)
 	query.exclude = [target.get_rid()]
 	var hit := get_world_3d().direct_space_state.intersect_ray(query)
@@ -27,5 +27,5 @@ func _physics_process(delta: float) -> void:
 	shake = move_toward(shake,0.0,delta*0.8)
 	h_offset = sin(float(Time.get_ticks_msec())*0.065)*shake
 	v_offset = cos(float(Time.get_ticks_msec())*0.083)*shake*0.5
-	look_at(anchor + tangent * (1.2 if target.crash_time>0.0 else 5.5), Vector3.UP)
+	look_at(anchor + tangent * (1.2 if target.crash_time>0.0 else 5.2), Vector3.UP)
 	fov = lerpf(fov, 86.0 if target.boost_time > 0.0 else 72.0, minf(delta*4.0,1.0))
