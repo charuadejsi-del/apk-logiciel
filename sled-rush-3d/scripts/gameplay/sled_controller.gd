@@ -147,7 +147,7 @@ func _physics_process(delta: float) -> void:
 		return
 	var distance: float = track.distance_at(global_position.z)
 	var offset: float = global_position.x - track.center_at(distance)
-	water_mode = track.sector(distance) == 3
+	water_mode = track.is_water(distance)
 	var direction: float = controls.axis()
 	lateral = move_toward(lateral, direction * 12.0, delta * track.grip_at(distance)*1.5)
 	boost_time = maxf(0.0, boost_time - delta)
@@ -182,7 +182,7 @@ func _physics_process(delta: float) -> void:
 	_tick_curr = global_position
 	visual.rotation.x = lerpf(visual.rotation.x,clampf(-velocity.y*0.035,-0.24,0.24),minf(delta*6.0,1.0))
 	visual.rotation.y = atan2(-tangent.x,-tangent.z)
-	visual.rotation.z = lerpf(visual.rotation.z, -lateral * 0.055 + (offset*0.08 if track.sector(distance)==5 else 0.0), minf(delta*8.0,1.0))
+	visual.rotation.z = lerpf(visual.rotation.z, -lateral * 0.055 + (offset*0.08 if track.is_ice(distance) else 0.0), minf(delta*8.0,1.0))
 	if global_position.y < track.height_at(distance)-4.0 or absf(offset) > track.width_at(distance) + 1.8:
 		recover()
 		return
@@ -190,15 +190,15 @@ func _physics_process(delta: float) -> void:
 	if in_jump and is_on_floor() and airborne_ticks >= 3:
 		in_jump = false
 		landed.emit()
-	if distance >= Track.LENGTH:
+	if distance >= track.length:
 		ended = true
 		velocity = Vector3.ZERO
 		finished.emit()
 		return
-	for i: int in range(checkpoint_index+1,Track.CHECKPOINTS.size()):
-		if distance >= Track.CHECKPOINTS[i] and on_ground:
+	for i: int in range(checkpoint_index+1,track.checkpoints.size()):
+		if distance >= track.checkpoints[i] and on_ground:
 			checkpoint_index = i
-			checkpoint = track.point(Track.CHECKPOINTS[i])+Vector3.UP*0.65
+			checkpoint = track.point(track.checkpoints[i])+Vector3.UP*0.65
 
 func launch(turbo := true) -> void:
 	if boost_time > 0.0 or in_jump or ended or crash_time > 0.0:

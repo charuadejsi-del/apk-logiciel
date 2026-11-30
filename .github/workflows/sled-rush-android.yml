@@ -7,7 +7,7 @@ on:
       - '.github/workflows/sled-rush-android.yml'
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 jobs:
   prototype:
     if: github.ref == 'refs/heads/sled-rush-3d'
@@ -74,6 +74,13 @@ jobs:
           timeout 150 godot --headless --fixed-fps 60 --script res://tests/smoke.gd 2>&1 | tee /tmp/sled-smoke.log
           if grep -E 'SCRIPT ERROR|Parse Error|Failed to load script' /tmp/sled-smoke.log; then exit 1; fi
           grep -q 'FAILURES: 0' /tmp/sled-smoke.log
+      - name: Campaign tests (five stages, saves, migration)
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout 600 godot --headless --fixed-fps 60 --script res://tests/campaign_test.gd 2>&1 | tee /tmp/sled-campaign.log
+          if grep -E 'SCRIPT ERROR|Parse Error|Failed to load script' /tmp/sled-campaign.log; then exit 1; fi
+          grep -q 'FAILURES: 0' /tmp/sled-campaign.log
       - name: Export unsigned debug APK from Godot
         shell: bash
         run: |
@@ -102,6 +109,23 @@ jobs:
           test -s build/sled-rush-3d-debug.apk
           sha256sum build/sled-rush-3d-debug.apk
           rm -f build/sled-unsigned.apk build/sled-aligned.apk
+      - name: Publish APK to a GitHub release
+        if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[release]')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^version\/name="\(.*\)"$/\1/p' export_presets.cfg)
+          tag="sled-rush-v${version}"
+          cp build/sled-rush-3d-debug.apk "build/SledRush3D-${version}.apk"
+          notes="Build ${GITHUB_SHA::7} · run ${GITHUB_RUN_ID} · SHA-256 $(sha256sum build/SledRush3D-${version}.apk | cut -d' ' -f1)"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "build/SledRush3D-${version}.apk" --clobber
+            gh release edit "$tag" --notes "$notes"
+          else
+            gh release create "$tag" "build/SledRush3D-${version}.apk" --target "$GITHUB_SHA" --prerelease --title "Sled Rush 3D ${version}" --notes "$notes"
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: sled-rush-android-debug

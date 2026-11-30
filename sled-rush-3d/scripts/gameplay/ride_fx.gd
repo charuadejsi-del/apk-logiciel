@@ -61,7 +61,7 @@ func _process(_delta: float) -> void:
 	rotation.y=rider.visual.rotation.y
 	particles.emitting=rider.is_on_floor() and not rider.ended and rider.crash_time<=0.0
 	var d := rider.track.distance_at(rider.global_position.z)
-	var sector := rider.track.sector(d)
+	var sector := rider.track.surface(d)
 	var palette: Array[Color] = [Color("#a5a096"), Color("#e4edf6"), Color("#a6b4bf"),
 		Color("#83d4d8"), Color("#e4edf6"), Color("#8fc3e7")]
 	# Material writes are only issued on change: they are not free on mobile GLES3.

@@ -2,6 +2,7 @@ extends CanvasLayer
 signal mute_requested
 signal replay_requested
 signal menu_requested
+signal next_requested
 signal quality_requested(low: bool)
 const SpeedOverlay = preload("res://scripts/core/speed_overlay.gd")
 var overlay: SpeedOverlay
@@ -18,6 +19,8 @@ var restart: Button
 var quality: Button
 var mute: Button
 var menu_button: Button
+var next_button: Button
+var split_names: Array[String] = ["Pont", "Place", "Arches", "Canal", "Port", "Quartier", "Glace"]
 var challenge_label: Label
 var medal_label: Label
 var split_label: Label
@@ -138,8 +141,8 @@ func _ready() -> void:
 	result.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	result.offset_left=-190
 	result.offset_right=190
-	result.offset_top=-233
-	result.offset_bottom=233
+	result.offset_top=-275
+	result.offset_bottom=275
 	var contents := VBoxContainer.new()
 	result.add_child(contents)
 	var title := _label("ARRIVÉE !",38)
@@ -155,10 +158,13 @@ func _ready() -> void:
 	split_label = _label("", 14)
 	split_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	contents.add_child(split_label)
+	next_button = _button("Étape suivante")
+	contents.add_child(next_button)
+	next_button.pressed.connect(func() -> void: next_requested.emit())
 	var again := _button("Rejouer")
 	contents.add_child(again)
 	again.pressed.connect(func() -> void: replay_requested.emit())
-	menu_button = _button("Menu principal")
+	menu_button = _button("Retour à Venise")
 	contents.add_child(menu_button)
 	menu_button.pressed.connect(func() -> void: menu_requested.emit())
 	result.hide()
@@ -235,7 +241,7 @@ Couleur glace débloquée"
 		time, score, coins, retries, comparison,
 		"Défi réussi" if outcome["goal"] else "Défi à retenter", unlocked
 	]
-	var labels: Array[String] = ["Pont", "Place", "Arches", "Canal", "Port", "Quartier", "Glace"]
+	var labels: Array[String] = split_names
 	var previous: PackedFloat32Array = outcome["previous_splits"]
 	var lines := PackedStringArray()
 	for index: int in range(mini(labels.size(), splits.size())):

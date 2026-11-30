@@ -1,6 +1,9 @@
 extends RefCounted
-## Local records are keyed to the current 1,242 m route and ghost sampling rate.
+## Local records, one file per stage. Venice 01 keeps its historic file so records, ghost,
+## colours and choices from V0.5.0 carry over unchanged. A campaign summary is kept apart.
+const Campaign = preload("res://scripts/campaign/campaign.gd")
 const SAVE_PATH := "user://venice_1242.cfg"
+const SUMMARY_PATH := "user://venice_campaign.cfg"
 const STEP := 0.10
 const MAX_SAMPLES := 6000
 const SPLIT_COUNT := 7
@@ -17,9 +20,19 @@ var skins := 1
 var equipped := 0
 var show_ghost := true
 var can_save := true
+var stage := 0
+var completed := false
+var best_medal := ""
+var summary_path := SUMMARY_PATH
+
+func configure(index: int) -> void:
+	stage = index
+	save_path = SAVE_PATH if index == 0 else "user://venice_%02d_v%d.cfg" % [index + 1, Campaign.VERSION]
 
 func load_preferences() -> void:
 	var file := ConfigFile.new()
+	if can_save and stage > 0:
+		_load_shared_style()
 	if not can_save or file.load(save_path) != OK:
 		return
 	best = maxf(float(file.get_value("race", "best", 0.0)), 0.0)
@@ -30,11 +43,14 @@ func load_preferences() -> void:
 	if splits is PackedFloat32Array and splits.size() == SPLIT_COUNT:
 		best_splits = splits
 	runs = maxi(int(file.get_value("race", "runs", 0)), 0)
-	skins = (int(file.get_value("style", "unlocked", 1)) & 7) | 1
-	equipped = clampi(int(file.get_value("style", "equipped", 0)), 0, COLORS.size() - 1)
-	if not _owns(equipped):
-		equipped = 0
-	show_ghost = bool(file.get_value("style", "ghost_visible", true))
+	if stage == 0:
+		skins = (int(file.get_value("style", "unlocked", 1)) & 7) | 1
+		equipped = clampi(int(file.get_value("style", "equipped", 0)), 0, COLORS.size() - 1)
+		if not _owns(equipped):
+			equipped = 0
+		show_ghost = bool(file.get_value("style", "ghost_visible", true))
+	completed = bool(file.get_value("race", "completed", runs > 0))
+	best_medal = str(file.get_value("race", "medal", medal_for(best, 0) if best > 0.0 else ""))
 
 func save() -> void:
 	if not can_save:
@@ -47,13 +63,82 @@ func save() -> void:
 	file.set_value("style", "unlocked", skins)
 	file.set_value("style", "equipped", equipped)
 	file.set_value("style", "ghost_visible", show_ghost)
+	file.set_value("race", "completed", completed)
+	file.set_value("race", "medal", best_medal)
 	# Replace only after the complete new file has been written.
 	var temporary := save_path + ".tmp"
 	if file.save(temporary) == OK:
 		DirAccess.rename_absolute(temporary, save_path)
 
+func _load_shared_style() -> void:
+	# Colours and ghost visibility are player-wide settings kept in the Venice 01 file.
+	var style := ConfigFile.new()
+	if style.load(SAVE_PATH) != OK:
+		return
+	skins = (int(style.get_value("style", "unlocked", 1)) & 7) | 1
+	equipped = clampi(int(style.get_value("style", "equipped", 0)), 0, COLORS.size() - 1)
+	if not _owns(equipped):
+		equipped = 0
+	show_ghost = bool(style.get_value("style", "ghost_visible", true))
+
 func challenge() -> String:
+	if stage > 0:
+		return Campaign.CHALLENGES[stage]
 	return CHALLENGES[runs % CHALLENGES.size()]
+
+func medal_for(time: float, retries: int) -> String:
+	var limits: Array = Campaign.MEDALS[stage]
+	if retries == 0 and time <= float(limits[0]):
+		return "OR"
+	if time <= float(limits[1]):
+		return "ARGENT"
+	return "BRONZE"
+
+static func medal_rank(medal: String) -> int:
+	return ["", "BRONZE", "ARGENT", "OR"].find(medal)
+
+func _write_summary() -> void:
+	if not can_save:
+		return
+	var file := ConfigFile.new()
+	file.load(summary_path)
+	var key := "stage_%d" % (stage + 1)
+	file.set_value(key, "completed", completed)
+	file.set_value(key, "best", best)
+	file.set_value(key, "medal", best_medal)
+	file.set_value("campaign", "last_stage", stage)
+	file.save(summary_path)
+
+## Reads the campaign summary, migrating a V0.5.0 install from the Venice 01 record file.
+static func load_summary(path := SUMMARY_PATH, legacy_path := SAVE_PATH, force := false) -> Dictionary:
+	var file := ConfigFile.new()
+	if DisplayServer.get_name() == "headless" and not force:
+		pass
+	elif file.load(path) != OK:
+		var legacy := new()
+		legacy.save_path = legacy_path
+		legacy.summary_path = path
+		legacy.load_preferences()
+		if legacy.runs > 0:
+			legacy._write_summary()
+			file.load(path)
+	var stages: Array = []
+	for index: int in range(Campaign.COUNT):
+		var key := "stage_%d" % (index + 1)
+		stages.append({"completed": bool(file.get_value(key, "completed", false)),
+			"best": float(file.get_value(key, "best", 0.0)), "medal": str(file.get_value(key, "medal", ""))})
+	for index: int in range(Campaign.COUNT):
+		stages[index]["unlocked"] = index == 0 or bool(stages[index - 1]["completed"])
+	var last := clampi(int(file.get_value("campaign", "last_stage", 0)), 0, Campaign.COUNT - 1)
+	return {"stages": stages, "last": last}
+
+## The stage that "Jouer" continues: the first unfinished unlocked stage, else the last played.
+static func next_stage(summary: Dictionary) -> int:
+	var stages: Array = summary["stages"]
+	for index: int in range(stages.size()):
+		if stages[index]["unlocked"] and not stages[index]["completed"]:
+			return index
+	return int(summary["last"])
 
 func cycle_color() -> void:
 	for step: int in range(1, COLORS.size() + 1):
@@ -70,11 +155,12 @@ func finish(time: float, retries: int, coins: int, rival: bool, rings: int, ice:
 		samples: PackedVector3Array, splits: PackedFloat32Array) -> Dictionary:
 	var mission := challenge()
 	var goal := [rival, coins >= 20, retries == 0, rings >= 2][runs % CHALLENGES.size()] as bool
-	var medal := "BRONZE"
-	if retries == 0 and time <= 44.0:
-		medal = "OR"
-	elif time <= 49.0:
-		medal = "ARGENT"
+	if stage > 0:
+		goal = rival
+	var medal := medal_for(time, retries)
+	completed = true
+	if medal_rank(medal) > medal_rank(best_medal):
+		best_medal = medal
 	var old_best := best
 	var previous_splits := best_splits.duplicate()
 	var new_record := retries == 0 and (best <= 0.0 or time < best)
@@ -83,12 +169,13 @@ func finish(time: float, retries: int, coins: int, rival: bool, rings: int, ice:
 		ghost = samples.duplicate()
 		best_splits = splits.duplicate()
 	var previous_skins := skins
-	if rival:
+	if stage == 0 and rival:
 		skins |= 2
-	if ice:
+	if stage == 0 and ice:
 		skins |= 4
 	runs += 1
 	save()
+	_write_summary()
 	return {"medal": medal, "challenge": mission, "goal": goal, "new_record": new_record,
 		"old_best": old_best, "delta": time - old_best, "unlocked": skins ^ previous_skins,
 		"previous_splits": previous_splits}

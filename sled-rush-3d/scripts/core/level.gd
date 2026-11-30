@@ -1,6 +1,8 @@
 extends Node3D
 signal replay_requested
 signal menu_requested
+signal next_requested
+signal finished_stage(index: int, outcome: Dictionary)
 const PlayerScene = preload("res://scenes/player/Player.tscn")
 const CameraScene = preload("res://scenes/player/CameraRig.tscn")
 const Sled = preload("res://scripts/gameplay/sled_controller.gd")
@@ -14,6 +16,11 @@ const RideAudio = preload("res://scripts/core/ride_audio.gd")
 const Records = preload("res://scripts/core/venice_records.gd")
 const Harbor = preload("res://scripts/venice/harbor.gd")
 const RideFX = preload("res://scripts/gameplay/ride_fx.gd")
+const Campaign = preload("res://scripts/campaign/campaign.gd")
+const StageTrack = preload("res://scripts/campaign/stage_track.gd")
+const StageDressing = preload("res://scripts/campaign/stage_dressing.gd")
+const StageEvents = preload("res://scripts/campaign/stage_events.gd")
+const LEGACY_SPLITS: Array[String] = ["Pont", "Place", "Arches", "Canal", "Port", "Quartier", "Glace"]
 var audio: RideAudio
 var score: int = 0
 var combo: int = 1
@@ -24,9 +31,13 @@ var near_misses: Dictionary = {}
 var coins: int = 0
 var pickups: Array[Area3D] = []
 var track: Track = Track.new()
+## 0 = Venise 01 (historic layout), 1-4 = data-driven Venise 02-05.
+var stage_index := 0
+var stage_data: Dictionary = {}
+var split_names: Array[String] = LEGACY_SPLITS
 var player: Sled
 var hud: HUD
-var streetscape: Streetscape
+var streetscape
 var elapsed: float = 0.0
 var retries: int = 0
 var materials: Dictionary = {}
@@ -38,7 +49,7 @@ var settings := ConfigFile.new()
 var waiting_for_start := false
 var camera: ChaseCamera
 var paths: Dictionary = {}
-var harbor: Harbor
+var harbor
 var hud_clock := 0.0
 var records := Records.new()
 var recorded := PackedVector3Array()
@@ -49,15 +60,54 @@ var split_boundaries: Array[float] = [45.0, 145.0, 206.0, Track.HARBOR_START, Tr
 const DISPLAY_SETTINGS := "user://display.cfg"
 
 func _ready() -> void:
+	if stage_index > 0:
+		stage_data = Campaign.stage(stage_index)
+		track = StageTrack.new()
+		track.setup(stage_data)
+		split_boundaries.clear()
+		split_names = []
+		for split: Array in stage_data["splits"]:
+			split_boundaries.append(float(split[0]))
+			split_names.append(str(split[1]))
+		split_boundaries[split_boundaries.size() - 1] = track.length
+	records.configure(stage_index)
 	records.can_save = DisplayServer.get_name() != "headless"
 	records.load_preferences()
 	_environment()
 	_track()
-	streetscape = Streetscape.new()
-	streetscape.name = "VeniceStreetscape"
-	add_child(streetscape)
-	streetscape.build(track)
+	if stage_index > 0:
+		streetscape = StageDressing.new()
+		streetscape.name = "VeniceStage%02d" % (stage_index + 1)
+		add_child(streetscape)
+		streetscape.build_stage(track, stage_data)
+	else:
+		streetscape = Streetscape.new()
+		streetscape.name = "VeniceStreetscape"
+		add_child(streetscape)
+		streetscape.build(track)
 	hazard_art.material_ids = streetscape.batch.material_ids
+	if stage_index > 0:
+		_build_stage_content()
+	else:
+		_build_venice01_content()
+	_flush_batches()
+	player = PlayerScene.instantiate() as Sled
+	player.position = track.point(2.0)+Vector3.UP*0.65
+	player.track = track
+	add_child(player)
+	apply_race_style()
+	_create_ghost()
+	if stage_index > 0:
+		harbor = StageEvents.new()
+		add_child(harbor)
+		harbor.build(track, player, stage_data)
+	else:
+		harbor = Harbor.new()
+		add_child(harbor)
+		harbor.build(track, player)
+	_finish_setup()
+
+func _build_venice01_content() -> void:
 	for at: Vector2 in [
 		Vector2(28, -2.5), Vector2(64, 3.2), Vector2(79, -2.8), Vector2(97, 3.3),
 		Vector2(128, -2.7), Vector2(168, -2.6), Vector2(182, 2.85), Vector2(227, 2.8),
@@ -67,23 +117,44 @@ func _ready() -> void:
 		Vector2(669, 3.0), Vector2(694, -3.2), Vector2(716, 3.2), Vector2(772, -2.75),
 	]:
 		_hazard(at.x, at.y, track.sector(at.x) == 3)
-	for d: float in Track.BOOSTS:
+	for d: float in track.boosts:
 		_boost(d)
 	_boost(325.0, -3.35, 2.4)
-	_build_route("Marché", 96.0, -1.0, 2.2, 10.0, Color("#d69338"))
-	_build_route("Raccourci", 615.0, 1.0, 2.2, 9.0, Color("#5ac6a0"))
-	_build_route("Radeau", 325.0, -1.0, 2.1, 0.0, Color("#e0b14f"))
-	_add_coins()
-	_flush_batches()
-	player = PlayerScene.instantiate() as Sled
-	player.position = track.point(2.0)+Vector3.UP*0.65
-	player.track = track
-	add_child(player)
-	apply_race_style()
-	_create_ghost()
-	harbor = Harbor.new()
-	add_child(harbor)
-	harbor.build(track, player)
+	_build_route("Marché", 96.0, -1.0, 2.2, 10.0, Color("#d69338"), "turbo")
+	_build_route("Raccourci", 615.0, 1.0, 2.2, 9.0, Color("#5ac6a0"), "launch")
+	_build_route("Radeau", 325.0, -1.0, 2.1, 0.0, Color("#e0b14f"), "")
+	_add_coins([
+		Vector2(12, -1.4), Vector2(55, 2.0), Vector2(85, -4.2), Vector2(117, -3.6),
+		Vector2(151, 1.4), Vector2(214, -1.4), Vector2(267, 2.1), Vector2(312, -3.65),
+		Vector2(357, -2.1), Vector2(428, -5.5), Vector2(440, 4.5), Vector2(503, -5.4),
+		Vector2(581, -1.5), Vector2(602, 4.2), Vector2(630, 3.75), Vector2(668, -1.9),
+		Vector2(699, 3.7), Vector2(760, -3.2), Vector2(814, 1.3),
+	])
+
+func _build_stage_content() -> void:
+	for item: Array in stage_data.get("hazards", []):
+		var kind := str(item[2])
+		_hazard(float(item[0]), float(item[1]), kind == "boat", kind)
+	for pillars: Array in stage_data.get("pillars", []):
+		var index := 0
+		var d := float(pillars[0]) + 4.0
+		while d < float(pillars[1]) - 3.0:
+			var lane := float(pillars[2]) * (float(pillars[3]) + (1.2 if index % 2 == 0 else -1.3))
+			_hazard(d, lane, false, "pillar")
+			d += 9.0
+			index += 1
+	for d: float in track.boosts:
+		_boost(d)
+	for launch: Array in stage_data.get("launch", []):
+		_boost(float(launch[0]), float(launch[1]), float(launch[2]))
+	for route: Array in stage_data.get("routes", []):
+		_build_route(str(route[0]), float(route[1]), float(route[2]), float(route[3]), float(route[4]), route[5], str(route[6]))
+	var lines: Array[Vector2] = []
+	for line: Array in stage_data.get("coins", []):
+		lines.append(Vector2(float(line[0]), float(line[1])))
+	_add_coins(lines)
+
+func _finish_setup() -> void:
 	harbor.skill.connect(_reward)
 	camera = CameraScene.instantiate() as ChaseCamera
 	camera.target = player
@@ -96,6 +167,8 @@ func _ready() -> void:
 	hud.mute_requested.connect(func() -> void: set_menu_preferences(Engine.max_fps == 30, not audio.muted, true))
 	hud.replay_requested.connect(_replay)
 	hud.menu_requested.connect(func() -> void: menu_requested.emit())
+	hud.next_requested.connect(func() -> void: next_requested.emit())
+	hud.next_button.visible = stage_index < Campaign.COUNT - 1 and not next_requested.get_connections().is_empty()
 	hud.menu_button.visible = not menu_requested.get_connections().is_empty()
 	hud.challenge_label.text = records.challenge()
 	if DisplayServer.get_name() != "headless":
@@ -178,8 +251,8 @@ func _physics_process(delta: float) -> void:
 	if hud_clock <= 0.0:
 		hud_clock = 0.10
 		var part := track.sector(distance)
-		hud.update_status(elapsed, player.speed, clampf(distance / Track.LENGTH, 0.0, 1.0), retries)
-		hud.set_sector("Port des gondoles" if distance >= Track.HARBOR_START and distance < Track.HARBOR_END else Track.SECTOR_NAMES[part])
+		hud.update_status(elapsed, player.speed, clampf(distance / track.length, 0.0, 1.0), retries)
+		hud.set_sector(track.label_at(distance))
 		hud.set_coins(coins)
 		hud.set_action(score, combo, player.speed, player.boost_time > 0.0, player.crash_time > 0.0)
 	audio.update_ride(player.speed, track.sector(distance), player.is_on_floor(), player.boost_time > 0.0, player.ended or player.crash_time > 0.0)
@@ -204,10 +277,18 @@ func _on_recovered() -> void:
 	hud.flash("Reprise !")
 func _on_finished() -> void:
 	audio.play_event("finish")
-	_record_attempt(Track.LENGTH, true)
-	var outcome := records.finish(elapsed, retries, coins, harbor.rival_beaten,
+	_record_attempt(track.length, true)
+	var flag: bool = harbor.rival_beaten
+	match stage_index:
+		1: flag = harbor.gallery_clean
+		3: flag = harbor.goal_total() > 0 and harbor.gates_passed >= harbor.goal_total()
+		4: flag = harbor.final_ring and combo_time > 0.0
+	var outcome := records.finish(elapsed, retries, coins, flag,
 		harbor.passed_rings, harbor.final_ring, recorded, splits)
+	outcome["stage"] = stage_index
+	hud.split_names = split_names
 	hud.show_finish(elapsed, retries, coins, score, outcome, splits)
+	finished_stage.emit(stage_index, outcome)
 	if is_instance_valid(ghost_mesh):
 		ghost_mesh.hide()
 
@@ -258,24 +339,25 @@ func _environment() -> void:
 	env.background_mode = Environment.BG_SKY
 	var sky := Sky.new()
 	var atmosphere := ProceduralSkyMaterial.new()
-	atmosphere.sky_top_color = Color("#558dbd")
-	atmosphere.sky_horizon_color = Color("#d9e5eb")
+	var light: Dictionary = stage_data.get("light", {})
+	atmosphere.sky_top_color = light.get("top", Color("#558dbd"))
+	atmosphere.sky_horizon_color = light.get("horizon", Color("#d9e5eb"))
 	atmosphere.ground_bottom_color = Color("#a1b4c4")
-	atmosphere.ground_horizon_color = Color("#d9e5eb")
+	atmosphere.ground_horizon_color = atmosphere.sky_horizon_color
 	sky.sky_material = atmosphere
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color("#d9e8ff")
+	env.ambient_light_color = light.get("ambient", Color("#d9e8ff"))
 	env.ambient_light_energy = 0.40
 	env.fog_enabled = true
-	env.fog_light_color = Color("#c4def1")
+	env.fog_light_color = light.get("fog", Color("#c4def1"))
 	env.fog_density = 0.0032
 	world.environment = env
 	add_child(world)
 	sun = DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-39,-57,0)
-	sun.light_energy = 0.72
-	sun.light_color = Color("#fff0d9")
+	sun.rotation_degrees = light.get("sun", Vector3(-39,-57,0))
+	sun.light_energy = light.get("energy", 0.72)
+	sun.light_color = light.get("color", Color("#fff0d9"))
 	sun.shadow_enabled = true
 	sun.directional_shadow_max_distance = 62.0
 	sun.shadow_blur = 1.6
@@ -315,6 +397,8 @@ func _apply_quality(low: bool) -> void:
 	sun.shadow_enabled = not low
 	camera.far = 112.0 if low else 144.0
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL if low else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	for lamp: Node in get_tree().get_nodes_in_group("stage_lamps") if is_inside_tree() else []:
+		(lamp as Light3D).visible = not low
 
 func _mat(c: Color) -> StandardMaterial3D:
 	if not materials.has(c):
@@ -329,13 +413,13 @@ func _track() -> void:
 	var st := SurfaceTool.new()
 	var current: int = -1
 	var row := _track_row(-8)
-	for i: int in range(-8, Track.MESH_END):
+	for i: int in range(-8, track.mesh_end):
 		var next_row := _track_row(i + 1)
-		if i >= Track.FINAL_GAP_START and i < Track.FINAL_GAP_END:
+		if i >= track.gap_start and i < track.gap_end:
 			row = next_row
 			continue
 		var section := track.sector(float(i))
-		if section != current or (i > 0 and i % 42 == 0) or i == Track.FINAL_GAP_END:
+		if section != current or (i > 0 and i % 42 == 0) or i == track.gap_end:
 			if current != -1:
 				_finish_strip(st, current)
 				_track_collision(vertices)
@@ -417,7 +501,7 @@ func _flush_batches() -> void:
 		add_child(node)
 	batches.clear()
 
-func _hazard(d: float, side: float, boat: bool) -> void:
+func _hazard(d: float, side: float, boat: bool, kind := "") -> void:
 	var point := track.point(d, side)
 	var body: StaticBody3D
 	var collider := CollisionShape3D.new()
@@ -437,9 +521,19 @@ func _hazard(d: float, side: float, boat: bool) -> void:
 		body = StaticBody3D.new()
 		body.position = point
 		var style := floori(d) % 4
+		if kind == "crate":
+			style = 1 + 2 * (floori(d) % 2)
+		elif kind == "barrier":
+			style = 2 * (floori(d) % 2)
 		shape.size = Vector3(1.42, 0.76, 0.69)
 		collider.position.y = 0.38
-		if style == 0 or style == 2:
+		if kind == "pillar":
+			shape.size = Vector3(0.62, 4.2, 0.62)
+			collider.position.y = 2.1
+			hazard_art.box("stone", Color("#bfb19a"), Vector3(0, 2.1, 0), Vector3(0.62, 4.2, 0.62))
+			hazard_art.box("stone", Color("#d9cdb6"), Vector3(0, 0.12, 0), Vector3(0.86, 0.24, 0.86))
+			hazard_art.box("stone", Color("#d9cdb6"), Vector3(0, 4.1, 0), Vector3(0.86, 0.24, 0.86))
+		elif style == 0 or style == 2:
 			_barrier(style == 2)
 		else:
 			_crate(style == 3)
@@ -475,7 +569,7 @@ func _crate(canvas: bool) -> void:
 func _boost(d: float, lane: float = 0.0, lane_width: float = 0.0) -> void:
 	var width := lane_width if lane_width > 0.0 else track.width_at(d) * 2.0
 	var p := track.point(d, lane)
-	var floating := track.sector(d) == 3
+	var floating := track.is_water(d)
 	if floating:
 		for plank: int in range(-4, 5):
 			_batch_box(Vector3(width - 0.15, 0.12, 0.16), p + Vector3(0, 0.01, plank * 0.175), Color("#795c41"))
@@ -504,7 +598,7 @@ func _boost(d: float, lane: float = 0.0, lane_width: float = 0.0) -> void:
 			player.launch()
 	)
 
-func _add_coins() -> void:
+func _add_coins(lines: Array[Vector2]) -> void:
 	var coin_mesh := CylinderMesh.new()
 	coin_mesh.top_radius = 0.24
 	coin_mesh.bottom_radius = 0.24
@@ -515,13 +609,7 @@ func _add_coins() -> void:
 	coin_mesh.material = gold
 	var sphere := SphereShape3D.new()
 	sphere.radius = 0.55
-	for line: Vector2 in [
-		Vector2(12, -1.4), Vector2(55, 2.0), Vector2(85, -4.2), Vector2(117, -3.6),
-		Vector2(151, 1.4), Vector2(214, -1.4), Vector2(267, 2.1), Vector2(312, -3.65),
-		Vector2(357, -2.1), Vector2(428, -5.5), Vector2(440, 4.5), Vector2(503, -5.4),
-		Vector2(581, -1.5), Vector2(602, 4.2), Vector2(630, 3.75), Vector2(668, -1.9),
-		Vector2(699, 3.7), Vector2(760, -3.2), Vector2(814, 1.3),
-	]:
+	for line: Vector2 in lines:
 		var group := MultiMeshInstance3D.new()
 		var graphics := MultiMesh.new()
 		graphics.transform_format = MultiMesh.TRANSFORM_3D
@@ -547,7 +635,7 @@ func _add_coins() -> void:
 			pickups.append(pickup)
 			pickup.body_entered.connect(_collect.bind(pickup, graphics, j))
 
-func _build_route(label: String, d: float, side: float, divide: float, length: float, paint: Color) -> void:
+func _build_route(label: String, d: float, side: float, divide: float, length: float, paint: Color, reward := "") -> void:
 	# The divider physically splits a wider street; the central lane stays open.
 	var notch := track.width_at(d) - divide
 	var lane := side * (divide + notch * 0.52)
@@ -601,9 +689,9 @@ func _build_route(label: String, d: float, side: float, divide: float, length: f
 			return
 		paths[label] = true
 		_reward(150, label.to_upper())
-		if label == "Raccourci":
+		if reward == "launch":
 			player.launch()
-		elif label == "Marché":
+		elif reward == "turbo":
 			player.award_turbo()
 			audio.play_event("boost")
 	)

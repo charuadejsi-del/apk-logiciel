@@ -27,20 +27,19 @@ func build(geometry: Track) -> void:
 		batch.material_ids[MATERIALS[index]] = index
 	_build_banks()
 	_build_city()
-	_build_landmarks()
+	if track.stage_id == 1:
+		_build_landmarks()
 
 func walk_height(d: float) -> float:
 	var edge := track.point(d, track.width_at(d)).y
-	var over_canal := smoothstep(201.0, 210.0, d) * (1.0 - smoothstep(552.0, 565.0, d))
-	return edge + lerpf(0.20, 0.54, over_canal)
+	return edge + lerpf(0.20, 0.54, track.quay_lift(d))
 
 func walk_width(d: float) -> float:
-	var square := smoothstep(45.0, 54.0, d) * (1.0 - smoothstep(121.0, 143.0, d))
-	return 3.1 + 3.7 * square
+	return track.walk_width(d)
 
 func _bank_point(d: float, side: float, band: int) -> Vector3:
 	var edge := track.width_at(d)
-	var width := 1.62 if d >= 8.0 and d <= 26.0 else walk_width(d)
+	var width := 1.62 if track.narrow_bank(d) else walk_width(d)
 	match band:
 		0: return track.point(d, side * edge)
 		1: return _at(d, side * (edge + 0.22), walk_height(d))
@@ -53,18 +52,18 @@ func _at(d: float, offset: float, height: float) -> Vector3:
 	return Vector3(track.center_at(d) + offset, height, -d * Track.LONG_SCALE)
 
 func _build_banks() -> void:
-	for start: int in range(-8, Track.MESH_END, 24):
+	for start: int in range(-8, track.mesh_end, 24):
 		var faces := PackedVector3Array()
-		var finish := mini(start + 24, Track.MESH_END)
+		var finish := mini(start + 24, track.mesh_end)
 		for value: int in range(start, finish):
 			var d := float(value)
 			var e := d + 1.0
-			if value >= Track.FINAL_GAP_START and value < Track.FINAL_GAP_END:
+			if value >= track.gap_start and value < track.gap_end:
 				continue
 			for side: float in [-1.0, 1.0]:
 				var color := STONE.lerp(TRIM, 0.26 + rng.randf_range(-0.1, 0.14))
 				for band: int in range(4):
-					if band == 3 and d >= 8.0 and d < 26.0:
+					if band == 3 and track.narrow_bank(d):
 						continue
 					var a := _bank_point(d, side, band)
 					var b := _bank_point(d, side, band + 1)
@@ -88,7 +87,7 @@ func _build_banks() -> void:
 					batch.quad("stone", STONE, wall_low, next_low, next_top, wall_top)
 				else:
 					batch.quad("stone", STONE, next_low, wall_low, wall_top, next_top)
-				if track.sector(d) != 3 and (d < 7.0 or d > 27.0) and rng.randf() < 0.60:
+				if not track.is_water(d) and not track.narrow_bank(d) and rng.randf() < 0.60:
 					_snow_drift(d, side, track.width_at(d) + walk_width(d) - 0.28)
 		batch.flush(self, masonry, "Pavement")
 		var body := StaticBody3D.new()
@@ -111,13 +110,15 @@ func _snow_drift(d: float, side: float, offset: float) -> void:
 		batch.quad("snow", SNOW, center, a, b, b)
 
 func _build_city() -> void:
-	for sector: int in range(6):
-		var starts: Array[float] = [31.0, 50.0, 151.0, 214.0, 566.0, 665.0]
-		var ends: Array[float] = [43.0, 143.0, 204.0, 555.0, 652.0, 825.0]
-		for side: float in [-1.0, 1.0]:
-			var d := starts[sector] + rng.randf_range(0.0, 2.0)
-			while d < ends[sector] - 5.5:
-				var frontage := minf(rng.randf_range(8.0, 14.0), (ends[sector] - d) * Track.LONG_SCALE)
+	for lot: Array in track.city_lots():
+		var start: float = lot[0]
+		var stop: float = lot[1]
+		var sector: int = lot[2]
+		var sides: Array = lot[3] if lot.size() > 3 else [-1.0, 1.0]
+		for side: float in sides:
+			var d := start + rng.randf_range(0.0, 2.0)
+			while d < stop - 5.5:
+				var frontage := minf(rng.randf_range(8.0, 14.0), (stop - d) * Track.LONG_SCALE)
 				var lot_span := frontage / Track.LONG_SCALE
 				var midpoint := d + lot_span * 0.5
 				var variant := rng.randi_range(0, 7)
@@ -484,13 +485,13 @@ func _ice_fins(d: float, side: float) -> void:
 		batch.quad("glass", Color("#7eacbe"), e, a, tip, tip)
 
 func _finish_portal() -> void:
-	_vault(Track.LENGTH, 5.04, 3.55, 2.12, 1.65)
+	_vault(track.length, 5.04, 3.55, 2.12, 1.65)
 	for lane: int in range(14):
 		for row: int in range(2):
 			var offset := (float(lane) - 6.5) * 0.56
-			var d := Track.LENGTH - 0.22 + float(row) * 0.28
+			var d := track.length - 0.22 + float(row) * 0.28
 			var color := Color("#e9dbc4") if (lane + row) % 2 == 0 else Color("#3f6277")
 			batch.box("stone", color, track.point(d, offset) + Vector3.UP * 0.035, Vector3(0.56, 0.06, 0.42))
 	for side: float in [-1.0, 1.0]:
-		var p := track.point(Track.LENGTH, side * 4.95)
+		var p := track.point(track.length, side * 4.95)
 		batch.box("light", WARM, p + Vector3(0, 3.03, 0.92), Vector3(0.57, 0.37, 0.10))

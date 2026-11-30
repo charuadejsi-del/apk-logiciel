@@ -9,10 +9,17 @@ var surface_loops: Array[AudioStreamWAV] = []
 var fx: AudioStreamPlayer
 var clips: Dictionary = {}
 var muted: bool = false
+# Synthesis runs once per process: levels are rebuilt on every replay and regenerating ~0.5 M
+# samples in GDScript each time caused a visible pause on phones.
+static var _cache: Dictionary = {}
 
 func _ready() -> void:
 	if DisplayServer.get_name() == "headless":
 		return
+	# Honour a saved mute before the very first sound of the session.
+	var settings := ConfigFile.new()
+	if settings.load("user://display.cfg") == OK:
+		muted = bool(settings.get_value("audio", "muted", false))
 	engine = _player(-20.0)
 	music = _player(-16.0)
 	fx = _player(-8.0)
@@ -23,6 +30,11 @@ func _ready() -> void:
 	music.stream = _wave("music",8.0,true)
 	for key: String in ["coin","boost","hit","finish","land"]:
 		clips[key] = _wave(key,0.65 if key!="finish" else 1.6,false)
+	clips["sting"] = _wave("sting", 2.2, false)
+	clips["venice"] = _wave("venice", 3.4, false)
+	if muted:
+		music.volume_db = -80.0
+		engine.volume_db = -80.0
 	engine.play()
 	music.play()
 
@@ -33,6 +45,12 @@ func _player(db: float) -> AudioStreamPlayer:
 	return p
 
 func _wave(kind: String, duration: float, looping: bool) -> AudioStreamWAV:
+	var key := "%s|%.2f|%s" % [kind, duration, looping]
+	if not _cache.has(key):
+		_cache[key] = _synth(kind, duration, looping)
+	return _cache[key]
+
+func _synth(kind: String, duration: float, looping: bool) -> AudioStreamWAV:
 	var count: int = int(duration*RATE)
 	var bytes := PackedByteArray()
 	bytes.resize(count*2)
@@ -85,6 +103,24 @@ func _wave(kind: String, duration: float, looping: bool) -> AudioStreamWAV:
 			"finish":
 				var n: float = notes[mini(int(t*4.0),5)]
 				s = sin(TAU*n*t)*env*0.45
+			"sting":
+				# Opening identity: water lapping under a rising four-bell motif.
+				noise = lerpf(noise, rng.randf_range(-1.0, 1.0), 0.05)
+				s = noise * 0.55 * (0.6 + 0.4 * sin(TAU * 1.7 * t)) * minf(1.0, t * 4.0) * maxf(0.0, 1.0 - t / duration)
+				var bells: Array[float] = [392.0, 523.25, 659.25, 783.99]
+				for b: int in range(4):
+					var start := 0.35 + b * 0.22
+					if t >= start:
+						var local := t - start
+						s += (sin(TAU * bells[b] * local) + 0.35 * sin(TAU * bells[b] * 2.01 * local)) * exp(-local * 3.2) * 0.22
+			"venice":
+				# Venice signature for the campaign finale.
+				var tune: Array[float] = [392.0, 493.88, 587.33, 783.99, 659.25, 587.33, 783.99, 987.77]
+				var idx: int = mini(int(t / 0.32), tune.size() - 1)
+				var local := t - float(idx) * 0.32
+				var hold := 1.0 if idx < tune.size() - 1 else 2.2
+				s = (sin(TAU * tune[idx] * local) + 0.3 * sin(TAU * tune[idx] * 2.0 * local)) * exp(-local * 2.6 / hold) * 0.34
+				s += sin(TAU * tune[0] * 0.5 * t) * 0.10 * maxf(0.0, 1.0 - t / duration)
 		bytes.encode_s16(i*2,int(clampf(s,-1.0,1.0)*32767.0))
 	var wav := AudioStreamWAV.new()
 	wav.format = AudioStreamWAV.FORMAT_16_BITS

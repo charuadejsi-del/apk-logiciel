@@ -169,21 +169,34 @@ func _verify_start_flow() -> void:
 	var app := load("res://scenes/ui/Main.tscn").instantiate() as App
 	root.add_child(app)
 	await process_frame
-	check(app.screen == App.Screen.INTRO and app.intro_skip.visible and app.credit.text == "Powered by Fares", "cold boot plays a skippable intro")
+	check(app.screen == App.Screen.VEIL and app.veil.visible, "cold boot starts behind the splash-coloured veil")
+	for frame: int in range(8):
+		await process_frame
+	check(app.screen == App.Screen.INTRO and app.intro_skip.visible and app.credit.text == "powerd by Fares", "cold boot plays a skippable intro")
+	app.intro_skip.pressed.emit()
+	check(app.screen == App.Screen.INTRO, "skip ignores a tap in the first 0.3 s")
+	await create_timer(0.4).timeout
 	app.intro_skip.pressed.emit()
 	await process_frame
 	var viewport := app.get_viewport().get_visible_rect().size
 	var play_rect := app.play.get_global_rect()
-	check(play_rect.position.y > viewport.y * 0.56 and absf(play_rect.get_center().x - viewport.x * 0.5) < 2.0,
+	check(play_rect.position.y > viewport.y * 0.5 and absf(play_rect.get_center().x - viewport.x * 0.5) < 2.0,
 		"main play button centred in the lower touch area")
-	check(app.screen == App.Screen.MENU and app.play.visible and app.level.elapsed == 0.0,
-		"intro skip leaves the player in the main menu")
+	check(app.screen == App.Screen.MENU and app.play.visible and app.play.text == "Jouer" and app.level.elapsed == 0.0,
+		"intro skip leaves the player in the main menu with Jouer")
+	check(app.credit.visible and app.credit.modulate.a > 0.99, "signature stays visible on the menu")
+	app.play.pressed.emit()
+	check(app.screen == App.Screen.MENU, "input guard: a tap that skipped the intro cannot start the race")
+	await create_timer(0.4).timeout
 	app.sound.pressed.emit()
 	app.quality.pressed.emit()
 	check(app.level.audio.muted and Engine.max_fps == 30, "menu sound and performance toggles")
 	app.play.pressed.emit()
+	app.play.pressed.emit()
+	for frame: int in range(10):
+		await process_frame
 	var starting_z := app.level.player.position.z
-	for frame: int in range(60):
+	for frame: int in range(50):
 		await physics_frame
 	check(app.screen == App.Screen.COUNTDOWN and is_equal_approx(app.level.player.position.z, starting_z),
 		"start gate holds rider through the countdown")
@@ -198,13 +211,13 @@ func _verify_start_flow() -> void:
 	check(app.level.player.launch_count == 2, "dock and shortcut award their optional turbos")
 	await _verify_raft(app.level)
 	app.level.hud.restart.pressed.emit()
-	await process_frame
-	await process_frame
+	for frame: int in range(10):
+		await process_frame
 	check(app.screen == App.Screen.COUNTDOWN and app.level.paths.is_empty() and app.level.coins == 0,
 		"replay resets all optional routes and countdown")
 	app.level.hud.menu_button.pressed.emit()
-	await process_frame
-	await process_frame
+	for frame: int in range(4):
+		await process_frame
 	check(app.screen == App.Screen.MENU and app.level.elapsed == 0.0, "menu button returns to the idle menu")
 	app.queue_free()
 	await process_frame

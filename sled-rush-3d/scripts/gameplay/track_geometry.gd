@@ -16,6 +16,47 @@ const BOOSTS: Array[float] = [192.0, 285.0, 739.0, 789.0]
 const SECTOR_NAMES: Array[String] = ["Pont de pierre", "Place enneigée", "Sous les arches",
 	"Canal turquoise", "Quartier enneigé", "Glace incurvée"]
 
+# Instance-level description shared by every stage. Venice 01 keeps its historic constants;
+# res://scripts/campaign/stage_track.gd overrides these for Venice 02-05.
+var stage_id := 1
+var length: float = LENGTH
+var mesh_end: int = MESH_END
+var gap_start: int = FINAL_GAP_START
+var gap_end: int = FINAL_GAP_END
+var checkpoints: Array[float] = CHECKPOINTS
+var boosts: Array[float] = BOOSTS
+
+## Surface kind used by physics, audio and particles: 0 stone, 1 snow square, 2 arcade stone,
+## 3 water, 4 snow street, 5 curved ice. For Venice 01 it equals the historic sector index.
+func surface(d: float) -> int:
+	return sector(d)
+
+func is_water(d: float) -> bool:
+	return surface(d) == 3
+
+func is_ice(d: float) -> bool:
+	return surface(d) == 5
+
+func label_at(d: float) -> String:
+	if d >= HARBOR_START and d < HARBOR_END:
+		return "Port des gondoles"
+	return SECTOR_NAMES[sector(d)]
+
+# Street hooks used by the shared streetscape kit.
+func walk_width(d: float) -> float:
+	var square := smoothstep(45.0, 54.0, d) * (1.0 - smoothstep(121.0, 143.0, d))
+	return 3.1 + 3.7 * square
+
+func quay_lift(d: float) -> float:
+	return smoothstep(201.0, 210.0, d) * (1.0 - smoothstep(552.0, 565.0, d))
+
+func narrow_bank(d: float) -> bool:
+	return d >= 8.0 and d <= 26.0
+
+func city_lots() -> Array:
+	return [[34.0, 44.0, 0], [50.0, 143.0, 1], [151.0, 204.0, 2], [214.0, 555.0, 3],
+		[566.0, 652.0, 4], [665.0, 825.0, 5]]
+
 func sector(d: float) -> int:
 	for i: int in range(SECTOR_ENDS.size() - 1):
 		if d < SECTOR_ENDS[i]:
@@ -77,7 +118,7 @@ func point(d: float, offset: float = 0.0) -> Vector3:
 	return Vector3(center_at(d)+offset,height_at(d)+bank_at(d,offset),-d*LONG_SCALE)
 
 func grip_at(d: float) -> float:
-	match sector(d):
+	match surface(d):
 		0: return 16.0
 		3: return 11.0
 		5: return 8.0
