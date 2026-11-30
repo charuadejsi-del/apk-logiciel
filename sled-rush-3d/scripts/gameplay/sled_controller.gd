@@ -2,10 +2,20 @@ extends CharacterBody3D
 signal recovered
 signal finished
 signal launched
+signal crashed
+signal landed
+const CrashRig = preload("res://scripts/gameplay/crash_rig.gd")
 const Controls = preload("res://scripts/gameplay/input_controller.gd")
 const Track = preload("res://scripts/gameplay/track_geometry.gd")
 var controls: Controls
-var speed: float = 8.0
+const START_SPEED: float = 15.0
+const CRUISE_SPEED: float = 25.0
+const TURBO_SPEED: float = 42.0
+var speed: float = START_SPEED
+var crash_time: float = 0.0
+var crash_rig: CrashRig
+var in_jump: bool = false
+var airborne_ticks: int = 0
 var lateral: float = 0.0
 var checkpoint: Vector3
 var ended: bool = false
@@ -79,14 +89,18 @@ func _piece(mesh: Mesh, at: Vector3, color: Color) -> MeshInstance3D:
 func _physics_process(delta: float) -> void:
 	if ended or track == null:
 		return
-	var distance: float = -global_position.z
+	if crash_time > 0.0:
+		crash_time -= delta
+		if crash_time <= 0.0: recover()
+		return
+	var distance: float = track.distance_at(global_position.z)
 	var offset: float = global_position.x - track.center_at(distance)
 	water_mode = track.sector(distance) == 3
 	var direction: float = controls.axis()
-	lateral = move_toward(lateral, direction * 8.0, delta * track.grip_at(distance))
+	lateral = move_toward(lateral, direction * 12.0, delta * track.grip_at(distance)*1.5)
 	boost_time = maxf(0.0, boost_time - delta)
-	var cruise: float = 15.0 if water_mode else 14.0
-	speed = move_toward(speed, 28.0 if boost_time > 0.0 else cruise, delta * (7.0 if speed < cruise or boost_time > 0.0 else 12.0))
+	var cruise: float = 26.0 if water_mode else CRUISE_SPEED
+	speed = move_toward(speed, TURBO_SPEED if boost_time > 0.0 else cruise, delta * (14.0 if speed < cruise or boost_time > 0.0 else 19.0))
 	var tangent: Vector3 = track.tangent_at(distance)
 	var on_ground: bool = is_on_floor()
 	# Feed-forward tangent, with no lane snapping. Gravity on the bank is represented by the real surface.
@@ -96,20 +110,21 @@ func _physics_process(delta: float) -> void:
 		velocity.x -= offset * (0.22 if on_ground else 0.03)
 	velocity.z = -speed
 	if launch_pending:
-		velocity.y = 8.5
+		velocity.y = 9.5
 		launch_pending = false
 	elif not on_ground:
 		velocity.y -= 18.0 * delta
 	else:
 		velocity.y = -0.6
+	var incoming: Vector3 = velocity
 	move_and_slide()
 	for i: int in range(get_slide_collision_count()):
 		var hit := get_slide_collision(i)
 		var collider := hit.get_collider() as Node
 		if collider != null and collider.is_in_group("hazards"):
-			recover()
+			crash(incoming)
 			return
-	distance = -global_position.z
+	distance = track.distance_at(global_position.z)
 	offset = global_position.x-track.center_at(distance)
 	visual.position.y = 0.035*sin(float(Time.get_ticks_msec())*0.012) if water_mode else 0.0
 	visual.rotation.x = lerpf(visual.rotation.x,clampf(-velocity.y*0.035,-0.24,0.24),minf(delta*6.0,1.0))
@@ -118,6 +133,10 @@ func _physics_process(delta: float) -> void:
 	if global_position.y < track.height_at(distance)-4.0 or absf(offset)>6.0:
 		recover()
 		return
+	if in_jump and not is_on_floor(): airborne_ticks += 1
+	if in_jump and is_on_floor() and airborne_ticks >= 3:
+		in_jump = false
+		landed.emit()
 	if distance >= Track.LENGTH:
 		ended = true
 		velocity = Vector3.ZERO
@@ -129,20 +148,42 @@ func _physics_process(delta: float) -> void:
 			checkpoint = track.point(Track.CHECKPOINTS[i])+Vector3.UP*0.65
 
 func launch() -> void:
-	if boost_time > 0.0 or ended:
+	if boost_time > 0.0 or ended or crash_time > 0.0:
 		return
-	boost_time = 1.4
-	speed = 24.0
+	boost_time = 1.55
+	speed = 36.0
+	in_jump = true
+	airborne_ticks = 0
 	launch_pending = true
 	launch_count += 1
 	launched.emit()
 
+func crash(incoming: Vector3) -> void:
+	if ended or crash_time > 0.0: return
+	crash_time = 1.25
+	crash_rig = CrashRig.new()
+	get_parent().add_child(crash_rig)
+	crash_rig.setup(visual,incoming)
+	visual.hide()
+	velocity = Vector3.ZERO
+	boost_time = 0.0
+	launch_pending = false
+	in_jump = false
+	crashed.emit()
+
 func recover() -> void:
 	if ended:
 		return
+	if is_instance_valid(crash_rig):
+		crash_rig.queue_free()
+		crash_rig = null
+	crash_time = 0.0
+	visual.show()
+	in_jump = false
+	airborne_ticks = 0
 	global_position = checkpoint
 	velocity = Vector3.ZERO
-	speed = 8.0
+	speed = START_SPEED
 	lateral = 0.0
 	boost_time = 0.0
 	launch_pending = false

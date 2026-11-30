@@ -6,7 +6,14 @@ const ChaseCamera = preload("res://scripts/gameplay/camera_rig.gd")
 const Track = preload("res://scripts/gameplay/track_geometry.gd")
 const HUD = preload("res://scripts/core/hud.gd")
 const RideAudio = preload("res://scripts/core/ride_audio.gd")
+const RideFX = preload("res://scripts/gameplay/ride_fx.gd")
 var audio: RideAudio
+var score: int = 0
+var combo: int = 1
+var combo_time: float = 0.0
+var moving_hazards: Array[StaticBody3D] = []
+var hazard_positions: Array[Vector3] = []
+var near_misses: Dictionary = {}
 var coins: int = 0
 var pickups: Array[Area3D] = []
 var track: Track = Track.new()
@@ -49,6 +56,14 @@ func _ready() -> void:
 		audio.play_event("boost")
 		hud.flash("TURBO !")
 	)
+	var fx := RideFX.new()
+	fx.rider = player
+	add_child(fx)
+	player.crashed.connect(_on_crashed)
+	player.landed.connect(func() -> void:
+		_reward(100,"SAUT RÉUSSI")
+		audio.play_event("land")
+	)
 	player.recovered.connect(_on_recovered)
 	player.finished.connect(_on_finished)
 
@@ -57,11 +72,21 @@ func _physics_process(delta: float) -> void:
 		return
 	if not player.ended:
 		elapsed += delta
-	var distance: float = -player.position.z
+	var distance: float = track.distance_at(player.position.z)
+	combo_time = maxf(0.0,combo_time-delta)
+	if combo_time<=0.0: combo=1
+	for i: int in range(moving_hazards.size()):
+		var hazard := moving_hazards[i]
+		var origin := hazard_positions[i]
+		hazard.position.x = origin.x+sin(elapsed*2.4+float(i))*0.55
+		if not player.ended and player.crash_time<=0.0 and not near_misses.has(i) and absf(player.position.z-origin.z)<1.2 and absf(player.position.x-hazard.position.x)>1.1 and absf(player.position.x-hazard.position.x)<2.0:
+			near_misses[i]=true
+			_reward(50,"DE JUSTESSE")
 	hud.update_status(elapsed,player.speed,clampf(distance/Track.LENGTH,0.0,1.0),retries)
 	hud.set_sector(Track.SECTOR_NAMES[track.sector(distance)])
 	hud.set_coins(coins)
-	audio.update_ride(player.speed,player.water_mode,player.ended)
+	hud.set_action(score,combo,player.speed,player.boost_time>0.0,player.crash_time>0.0)
+	audio.update_ride(player.speed,player.water_mode,player.ended or player.crash_time>0.0)
 	for pickup: Area3D in pickups:
 		if is_instance_valid(pickup):
 			pickup.rotate_y(delta*3.0)
@@ -71,13 +96,21 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		restart_requested = true
 		get_tree().reload_current_scene()
 
+func _on_crashed() -> void:
+	combo=1
+	combo_time=0.0
+	audio.play_event("hit")
+	hud.flash("CHOC !")
+	if DisplayServer.get_name()!="headless": Input.vibrate_handheld(100)
+
 func _on_recovered() -> void:
 	retries += 1
-	audio.play_event("hit")
+	combo=1
+	combo_time=0.0
 	hud.flash("Reprise !")
 func _on_finished() -> void:
 	audio.play_event("finish")
-	hud.show_finish(elapsed,retries,coins)
+	hud.show_finish(elapsed,retries,coins,score)
 
 func _environment() -> void:
 	var world := WorldEnvironment.new()
@@ -142,7 +175,7 @@ func _track() -> void:
 	add_child(body)
 	for i: int in range(0,420,4):
 		for side: float in [-1.0,1.0]:
-			_box(Vector3(0.24,0.18,3.6),track.point(float(i),side*Track.HALF_WIDTH),Color("#b8cad5"),false)
+			_box(Vector3(0.24,0.18,5.4),track.point(float(i),side*Track.HALF_WIDTH),Color("#b8cad5"),false)
 	# Stone paving stripes are purely visual; physics remains a smooth ramp.
 	for i: int in range(0,45,4):
 		_box(Vector3(8.0,0.05,0.09),track.point(float(i))+Vector3.UP*0.03,Color("#777e7c"),false)
@@ -213,8 +246,8 @@ func _decor() -> void:
 			var d := float(i)
 			var base := track.point(d,side*(9.5 if track.sector(d)==1 or track.sector(d)==4 else 8.7))
 			var h := 6.0+float(int(i/12)%4)*1.05
-			_box(Vector3(5.6,h,10.0),base+Vector3.UP*(h/2.0-1.0),colors[(int(i/12)+(0 if side<0 else 1))%4],false)
-			_box(Vector3(6.0,0.4,10.4),base+Vector3.UP*(h-0.8),Color("#a65345"),false)
+			_box(Vector3(5.6,h,14.0),base+Vector3.UP*(h/2.0-1.0),colors[(int(i/12)+(0 if side<0 else 1))%4],false)
+			_box(Vector3(6.0,0.4,14.4),base+Vector3.UP*(h-0.8),Color("#a65345"),false)
 			for floor_index: int in range(3):
 				for window_index: int in range(3):
 					var w := base+Vector3(-side*2.83,0.8+floor_index*1.65,-3.1+window_index*3.0)
@@ -223,15 +256,15 @@ func _decor() -> void:
 						_box(Vector3(0.13,1.45,0.26),w+Vector3(-side*0.08,0,s*0.63),Color("#416c60"),false)
 					_box(Vector3(0.13,0.13,1.22),w+Vector3(-side*0.08,0.73,0),Color("#ead5ad"),false)
 					_box(Vector3(0.16,0.15,1.35),w-Vector3.UP*0.76,Color("#e5d8c1"),false)
-			_box(Vector3(0.24,0.2,9.9),base+Vector3(-side*2.83,2.0,0),Color("#dbc8ae"),false)
-			_box(Vector3(0.25,0.22,9.9),base+Vector3(-side*2.83,h-1.1,0),Color("#dbc8ae"),false)
+			_box(Vector3(0.24,0.2,13.9),base+Vector3(-side*2.83,2.0,0),Color("#dbc8ae"),false)
+			_box(Vector3(0.25,0.22,13.9),base+Vector3(-side*2.83,h-1.1,0),Color("#dbc8ae"),false)
 			_box(Vector3(0.12,2.0,1.25),base+Vector3(-side*2.85,0.0,0),Color("#654638"),false)
 			if i%24 == 0:
 				var pole := track.point(d,side*4.5)
 				_box(Vector3(0.12,2.4,0.12),pole+Vector3.UP*1.2,Color("#304352"),false)
 				_box(Vector3(0.38,0.44,0.38),pole+Vector3.UP*2.4,Color("#ffe1a0"),false)
 			if track.sector(d)==3:
-				_box(Vector3(1.6,0.4,11.8),track.point(d,side*5.3)+Vector3.UP*0.12,Color("#c4b49a"),false)
+				_box(Vector3(1.6,0.4,17.6),track.point(d,side*5.3)+Vector3.UP*0.12,Color("#c4b49a"),false)
 	# Three original stylized bridges/arches, clear over the playable strip.
 	for d: float in [15.0,122.0,197.0]:
 		for side: float in [-1.0,1.0]:
@@ -247,7 +280,16 @@ func _hazard(d: float, side: float, boat: bool) -> void:
 	var size := Vector3(1.3,0.75,3.5) if boat else Vector3(1.35,1.25,0.7)
 	var b := _box(size,p+Vector3.UP*size.y/2.0,Color("#253747") if boat else Color("#d43c42"),true)
 	b.add_to_group("hazards")
-	_box(Vector3(1.1,0.16,2.8) if boat else Vector3(1.36,0.22,0.72),p+Vector3.UP*0.9,Color("#cc6a40") if boat else Color.WHITE,false)
+	if boat:
+		moving_hazards.append(b as StaticBody3D)
+		hazard_positions.append(b.position)
+	var stripe := MeshInstance3D.new()
+	var stripe_mesh := BoxMesh.new()
+	stripe_mesh.size = Vector3(1.1,0.16,2.8) if boat else Vector3(1.36,0.22,0.72)
+	stripe.mesh = stripe_mesh
+	stripe.material_override = _mat(Color("#cc6a40") if boat else Color.WHITE)
+	b.add_child(stripe)
+	stripe.position.y = 0.9-size.y/2.0
 
 func _boost(d: float) -> void:
 	var p := track.point(d)
@@ -304,8 +346,14 @@ func _add_coins() -> void:
 			pickup.body_entered.connect(_collect.bind(pickup))
 
 func _collect(body: Node3D, pickup: Area3D) -> void:
-	if body != player or player.ended or pickup.is_queued_for_deletion(): return
+	if body != player or player.ended or player.crash_time>0.0 or pickup.is_queued_for_deletion(): return
 	coins += 1
 	audio.play_event("coin")
-	hud.flash("+1 pièce")
+	_reward(10,"+1 PIÈCE")
 	pickup.queue_free()
+
+func _reward(points: int, title: String) -> void:
+	combo=mini(3,combo+1) if combo_time>0.0 else 1
+	combo_time=4.0
+	score+=points*combo
+	hud.flash("%s  +%d  x%d"%[title,points*combo,combo])

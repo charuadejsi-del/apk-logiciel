@@ -42,15 +42,19 @@ func _run() -> void:
 	await physics_frame
 	var player := level.player
 	var sectors: Dictionary = {}
+	var peak: float = 0.0
 	for frame: int in range(4800):
 		await physics_frame
-		sectors[geom.sector(-player.position.z)] = true
+		sectors[geom.sector(geom.distance_at(player.position.z))] = true
+		peak=maxf(peak,player.speed)
 		if player.ended:
 			break
 	check(player.ended,"full neutral descent reaches finish")
 	check(sectors.size()==6,"all six sectors visited")
 	check(player.launch_count>=3,"three boost zones triggered")
 	check(level.retries==0,"neutral path without forced collisions")
+	check(peak>=40.0,"turbo reaches 144 km/h")
+	check(Track.REAL_LENGTH==630.0,"extended 630 m track")
 	if player.ended:
 		print("TIME: ",level.elapsed)
 	level.queue_free()
@@ -63,6 +67,11 @@ func _run() -> void:
 	for frame: int in range(6):
 		await physics_frame
 	check(recovery_level.retries>=1 and rider.position.y>geom.height_at(2.0),"fall recovers to checkpoint")
+	rider.crash(Vector3(0,0,-25))
+	check(is_instance_valid(rider.crash_rig) and not rider.visual.visible,"physical ejection separates rider from tube")
+	for frame: int in range(90):
+		await physics_frame
+	check(rider.crash_time<=0.0 and rider.visual.visible and not is_instance_valid(rider.crash_rig),"ejection ends with checkpoint recovery")
 	recovery_level.queue_free()
 	await process_frame
 	print("FAILURES: ",failures)

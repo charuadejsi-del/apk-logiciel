@@ -1,5 +1,8 @@
 extends CanvasLayer
 signal mute_requested
+const SpeedOverlay = preload("res://scripts/core/speed_overlay.gd")
+var overlay: SpeedOverlay
+var action_label: Label
 var info: Label
 var progress: ProgressBar
 var banner: Label
@@ -35,6 +38,8 @@ func _button(value: String) -> Button:
 	b.add_theme_stylebox_override("pressed",_style(Color("#267fa4")))
 	return b
 func _ready() -> void:
+	overlay=SpeedOverlay.new()
+	add_child(overlay)
 	var margin := MarginContainer.new()
 	add_child(margin)
 	margin.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
@@ -66,6 +71,8 @@ func _ready() -> void:
 	)
 	info=_label("",19)
 	stack.add_child(info)
+	action_label=_label("0 pts",18)
+	stack.add_child(action_label)
 	sector_label=_label("",15)
 	stack.add_child(sector_label)
 	progress=ProgressBar.new()
@@ -126,8 +133,13 @@ func set_sector(value: String) -> void:
 	sector_label.text=value
 func set_coins(value: int) -> void:
 	coin_label.text="%d pièces" % value
-func show_finish(time: float,retries: int,coins: int) -> void:
+func show_finish(time: float,retries: int,coins: int,score: int) -> void:
 	finished=true
 	banner.text=""
-	result_label.text="%.2f s\n%d pièces  •  %d reprises" % [time,coins,retries]
+	result_label.text="%.2f s\n%d pièces  •  %d reprises\n%d points" % [time,coins,retries,score]
 	result.show()
+
+func set_action(score: int,combo: int,speed: float,turbo: bool,crashing: bool) -> void:
+	action_label.text="%d pts   •   x%d%s"%[score,combo,"   TURBO" if turbo else ""]
+	overlay.strength=0.0 if finished else clampf((speed-18.0)/24.0,0.0,1.0)
+	overlay.crash=crashing

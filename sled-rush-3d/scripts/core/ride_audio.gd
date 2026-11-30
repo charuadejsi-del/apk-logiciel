@@ -15,7 +15,7 @@ func _ready() -> void:
 	fx = _player(-8.0)
 	engine.stream = _wave("wind",2.0,true)
 	music.stream = _wave("music",8.0,true)
-	for key: String in ["coin","boost","hit","finish"]:
+	for key: String in ["coin","boost","hit","finish","land"]:
 		clips[key] = _wave(key,0.65 if key!="finish" else 1.6,false)
 	engine.play()
 	music.play()
@@ -43,18 +43,23 @@ func _wave(kind: String, duration: float, looping: bool) -> AudioStreamWAV:
 				noise = lerpf(noise,rng.randf_range(-1.0,1.0),0.11)
 				s = (noise*0.8+sin(TAU*73.0*t)*0.08)*minf(1.0,minf(t,duration-t)*18.0)
 			"music":
-				var step: int = int(t*2.0)%notes.size()
-				var local: float = fmod(t,0.5)
+				var step: int = int(t*4.0)%notes.size()
+				var local: float = fmod(t,0.25)
 				var note: float = notes[step]
 				var pluck: float = minf(local*90.0,1.0)*exp(-local*7.0)
 				s = (sin(TAU*note*local)+0.23*sin(TAU*note*2.0*local))*pluck*0.32
 				s += sin(TAU*notes[step-step%4]*0.5*local)*pluck*0.17
+				var beat: float=fmod(t,0.5)
+				s+=sin(TAU*(55.0*beat+20.0*beat*beat))*exp(-beat*17.0)*0.32
+				s+=rng.randf_range(-0.12,0.12)*exp(-local*40.0)
 			"coin":
 				s = sin(TAU*(780.0*t+650.0*t*t))*env*0.55
 			"boost":
 				s = (sin(TAU*(110.0*t+460.0*t*t))*0.6+rng.randf_range(-0.2,0.2))*env
 			"hit":
 				s = (sin(TAU*65.0*t)*0.65+rng.randf_range(-0.3,0.3))*env*exp(-t*4.0)
+			"land":
+				s=(sin(TAU*85.0*t)*0.5+rng.randf_range(-0.24,0.24))*env*exp(-t*8.0)
 			"finish":
 				var n: float = notes[mini(int(t*4.0),5)]
 				s = sin(TAU*n*t)*env*0.45
@@ -70,7 +75,7 @@ func _wave(kind: String, duration: float, looping: bool) -> AudioStreamWAV:
 
 func update_ride(speed: float, water: bool, finished: bool) -> void:
 	if engine == null: return
-	engine.volume_db = -80.0 if muted or finished else lerpf(-29.0,-11.0,clampf(speed/30.0,0.0,1.0))
+	engine.volume_db = -80.0 if muted or finished else lerpf(-29.0,-11.0,clampf(speed/42.0,0.0,1.0))
 	engine.pitch_scale = 0.85+speed/45.0+(0.15 if water else 0.0)
 func play_event(key: String) -> void:
 	if fx == null or muted or not clips.has(key): return
