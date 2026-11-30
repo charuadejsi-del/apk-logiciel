@@ -21,6 +21,9 @@ func _initialize() -> void:
 	if args.size() > 0:
 		duration = float(args[0])
 	level = LevelScene.instantiate()
+	for arg: String in args:
+		if arg.begins_with("stage="):
+			level.stage_index = int(arg.substr(6)) - 1
 	level.waiting_for_start = true
 	low = args.size() > 1 and args[1] == "low"
 	root.add_child(level)
