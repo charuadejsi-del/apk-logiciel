@@ -11,6 +11,8 @@ const MasonryBatch = preload("res://scripts/venice/masonry_batch.gd")
 const Streetscape = preload("res://scripts/venice/streetscape.gd")
 const HUD = preload("res://scripts/core/hud.gd")
 const RideAudio = preload("res://scripts/core/ride_audio.gd")
+const Records = preload("res://scripts/core/venice_records.gd")
+const Harbor = preload("res://scripts/venice/harbor.gd")
 const RideFX = preload("res://scripts/gameplay/ride_fx.gd")
 var audio: RideAudio
 var score: int = 0
@@ -36,9 +38,19 @@ var settings := ConfigFile.new()
 var waiting_for_start := false
 var camera: ChaseCamera
 var paths: Dictionary = {}
+var harbor: Harbor
+var hud_clock := 0.0
+var records := Records.new()
+var recorded := PackedVector3Array()
+var splits := PackedFloat32Array()
+var ghost_mesh: MeshInstance3D
+var last_split := 0.0
+var split_boundaries: Array[float] = [45.0, 145.0, 206.0, Track.HARBOR_START, Track.HARBOR_END, 654.0, Track.LENGTH]
 const DISPLAY_SETTINGS := "user://display.cfg"
 
 func _ready() -> void:
+	records.can_save = DisplayServer.get_name() != "headless"
+	records.load_preferences()
 	_environment()
 	_track()
 	streetscape = Streetscape.new()
@@ -50,15 +62,16 @@ func _ready() -> void:
 		Vector2(28, -2.5), Vector2(64, 3.2), Vector2(79, -2.8), Vector2(97, 3.3),
 		Vector2(128, -2.7), Vector2(168, -2.6), Vector2(182, 2.85), Vector2(227, 2.8),
 		Vector2(254, -3.25), Vector2(274, 3.2), Vector2(312, 2.8), Vector2(337, -3.2),
-		Vector2(356, 3.2), Vector2(406, -2.8), Vector2(422, 2.7), Vector2(459, -2.6),
-		Vector2(501, 3.0), Vector2(526, -3.2), Vector2(548, 3.2), Vector2(604, -2.75),
+		Vector2(356, 3.2), Vector2(432, -3.3), Vector2(486, 3.5), Vector2(513, -3.4),
+		Vector2(574, -2.8), Vector2(590, 2.7), Vector2(627, -2.6),
+		Vector2(669, 3.0), Vector2(694, -3.2), Vector2(716, 3.2), Vector2(772, -2.75),
 	]:
 		_hazard(at.x, at.y, track.sector(at.x) == 3)
 	for d: float in Track.BOOSTS:
 		_boost(d)
 	_boost(325.0, -3.35, 2.4)
 	_build_route("Marché", 96.0, -1.0, 2.2, 10.0, Color("#d69338"))
-	_build_route("Raccourci", 447.0, 1.0, 2.2, 9.0, Color("#5ac6a0"))
+	_build_route("Raccourci", 615.0, 1.0, 2.2, 9.0, Color("#5ac6a0"))
 	_build_route("Radeau", 325.0, -1.0, 2.1, 0.0, Color("#e0b14f"))
 	_add_coins()
 	_flush_batches()
@@ -66,6 +79,12 @@ func _ready() -> void:
 	player.position = track.point(2.0)+Vector3.UP*0.65
 	player.track = track
 	add_child(player)
+	apply_race_style()
+	_create_ghost()
+	harbor = Harbor.new()
+	add_child(harbor)
+	harbor.build(track, player)
+	harbor.skill.connect(_reward)
 	camera = CameraScene.instantiate() as ChaseCamera
 	camera.target = player
 	camera.track = track
@@ -78,6 +97,7 @@ func _ready() -> void:
 	hud.replay_requested.connect(_replay)
 	hud.menu_requested.connect(func() -> void: menu_requested.emit())
 	hud.menu_button.visible = not menu_requested.get_connections().is_empty()
+	hud.challenge_label.text = records.challenge()
 	if DisplayServer.get_name() != "headless":
 		settings.load(DISPLAY_SETTINGS)
 	set_menu_preferences(bool(settings.get_value("display", "low_quality", false)),
@@ -85,14 +105,15 @@ func _ready() -> void:
 	hud.quality_requested.connect(func(low: bool) -> void: set_menu_preferences(low, audio.muted, true))
 	player.launched.connect(func() -> void:
 		audio.play_event("boost")
-		hud.flash("TURBO !")
+		hud.flash("TURBO !" if player.boost_time > 0.0 else "SAUT !")
 	)
 	var fx := RideFX.new()
 	fx.rider = player
 	add_child(fx)
 	player.crashed.connect(_on_crashed)
 	player.landed.connect(func() -> void:
-		_reward(100,"SAUT RÉUSSI")
+		if not harbor.landed():
+			_reward(100,"SAUT RÉUSSI")
 		audio.play_event("land")
 	)
 	player.recovered.connect(_on_recovered)
@@ -137,31 +158,37 @@ func _physics_process(delta: float) -> void:
 	if not player.ended:
 		elapsed += delta
 	var distance: float = track.distance_at(player.position.z)
+	_record_attempt(distance)
+	harbor.update(delta, elapsed, distance)
 	combo_time = maxf(0.0,combo_time-delta)
 	if combo_time<=0.0: combo=1
 	for i: int in range(moving_hazards.size()):
 		var hazard := moving_hazards[i]
 		var origin := hazard_positions[i]
+		if absf(player.position.z - origin.z) > 110.0:
+			continue
 		var phase := sin(elapsed * 1.85 + float(i) * 1.6)
 		hazard.position.x = origin.x + phase * 1.02
 		hazard.rotation.y = phase * 0.09
 		if not player.ended and player.crash_time<=0.0 and not near_misses.has(i) and absf(player.position.z-origin.z)<1.2 and absf(player.position.x-hazard.position.x)>1.1 and absf(player.position.x-hazard.position.x)<2.0:
 			near_misses[i]=true
 			_reward(50,"DE JUSTESSE")
-	hud.update_status(elapsed,player.speed,clampf(distance/Track.LENGTH,0.0,1.0),retries)
-	hud.set_sector(Track.SECTOR_NAMES[track.sector(distance)])
-	hud.set_coins(coins)
-	hud.set_action(score,combo,player.speed,player.boost_time>0.0,player.crash_time>0.0)
+	hud_clock -= delta
+	if hud_clock <= 0.0:
+		hud_clock = 0.10
+		var part := track.sector(distance)
+		hud.update_status(elapsed, player.speed, clampf(distance / Track.LENGTH, 0.0, 1.0), retries)
+		hud.set_sector("Port des gondoles" if distance >= Track.HARBOR_START and distance < Track.HARBOR_END else Track.SECTOR_NAMES[part])
+		hud.set_coins(coins)
+		hud.set_action(score, combo, player.speed, player.boost_time > 0.0, player.crash_time > 0.0)
 	audio.update_ride(player.speed, track.sector(distance), player.is_on_floor(), player.boost_time > 0.0, player.ended or player.crash_time > 0.0)
-	for pickup: Area3D in pickups:
-		if is_instance_valid(pickup):
-			pickup.rotate_y(delta*3.0)
 
 func _unhandled_key_input(event: InputEvent) -> void:
 	if not waiting_for_start and event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_R:
 		_replay()
 
 func _on_crashed() -> void:
+	harbor.recovered()
 	combo=1
 	combo_time=0.0
 	audio.play_event("hit")
@@ -169,13 +196,60 @@ func _on_crashed() -> void:
 	if DisplayServer.get_name()!="headless": Input.vibrate_handheld(100)
 
 func _on_recovered() -> void:
+	harbor.recovered()
 	retries += 1
 	combo=1
 	combo_time=0.0
 	hud.flash("Reprise !")
 func _on_finished() -> void:
 	audio.play_event("finish")
-	hud.show_finish(elapsed,retries,coins,score)
+	_record_attempt(Track.LENGTH, true)
+	var outcome := records.finish(elapsed, retries, coins, harbor.rival_beaten,
+		harbor.passed_rings, harbor.final_ring, recorded, splits)
+	hud.show_finish(elapsed, retries, coins, score, outcome, splits)
+	if is_instance_valid(ghost_mesh):
+		ghost_mesh.hide()
+
+func apply_race_style() -> void:
+	player.tube_material.albedo_color = Records.COLORS[records.equipped]
+
+func _record_attempt(distance: float, finishing := false) -> void:
+	if player.ended and not finishing:
+		return
+	if recorded.size() < Records.MAX_SAMPLES and elapsed + 0.001 >= float(recorded.size()) * Records.STEP:
+		recorded.append(player.position)
+	while splits.size() < split_boundaries.size() and distance >= split_boundaries[splits.size()]:
+		splits.append(elapsed - last_split)
+		last_split = elapsed
+	if not is_instance_valid(ghost_mesh):
+		return
+	var frame := elapsed / Records.STEP
+	var index := floori(frame)
+	if not records.show_ghost or index + 1 >= records.ghost.size():
+		ghost_mesh.hide()
+		return
+	ghost_mesh.position = records.ghost[index].lerp(records.ghost[index + 1], frame - index)
+	var separation := ghost_mesh.position.distance_squared_to(player.position)
+	ghost_mesh.visible = separation > 1.3 and separation < 8100.0
+
+func _create_ghost() -> void:
+	if records.ghost.size() < 2:
+		return
+	var ring := TorusMesh.new()
+	ring.inner_radius = 0.35
+	ring.outer_radius = 0.74
+	ring.rings = 24
+	ring.ring_segments = 8
+	var material := StandardMaterial3D.new()
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.albedo_color = Color(0.48, 0.91, 1.0, 0.44)
+	ghost_mesh = MeshInstance3D.new()
+	ghost_mesh.mesh = ring
+	ghost_mesh.material_override = material
+	ghost_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ghost_mesh.hide()
+	add_child(ghost_mesh)
 
 func _environment() -> void:
 	var world := WorldEnvironment.new()
@@ -211,7 +285,9 @@ func _environment() -> void:
 
 func _apply_quality(low: bool) -> void:
 	Engine.max_fps = 30 if low else 60
-	sun.directional_shadow_max_distance = 34.0 if low else 62.0
+	sun.directional_shadow_max_distance = 28.0 if low else 50.0
+	sun.shadow_enabled = not low
+	camera.far = 112.0 if low else 144.0
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL if low else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 
 func _mat(c: Color) -> StandardMaterial3D:
@@ -222,34 +298,50 @@ func _mat(c: Color) -> StandardMaterial3D:
 	return materials[c] as StandardMaterial3D
 
 func _track() -> void:
-	# Six sectors share one continuous mesh collider. Cross-sections sample the half-pipe.
+	# Adjacent physics and render chunks reuse the same samples, including the two canal lips.
 	var vertices := PackedVector3Array()
 	var st := SurfaceTool.new()
 	var current: int = -1
+	var row := _track_row(-8)
 	for i: int in range(-8, Track.MESH_END):
-		var section: int = track.sector(float(i))
-		if section != current or (i > 0 and i % 42 == 0):
+		var next_row := _track_row(i + 1)
+		if i >= Track.FINAL_GAP_START and i < Track.FINAL_GAP_END:
+			row = next_row
+			continue
+		var section := track.sector(float(i))
+		if section != current or (i > 0 and i % 42 == 0) or i == Track.FINAL_GAP_END:
 			if current != -1:
-				_finish_strip(st,current)
+				_finish_strip(st, current)
+				_track_collision(vertices)
+				vertices.clear()
 			st = SurfaceTool.new()
 			st.begin(Mesh.PRIMITIVE_TRIANGLES)
 			current = section
 		for j: int in range(12):
 			var left := float(j) / 6.0 - 1.0
 			var right := float(j + 1) / 6.0 - 1.0
-			var a := track.point(float(i), left * track.width_at(float(i)))
-			var b := track.point(float(i), right * track.width_at(float(i)))
-			var c := track.point(float(i + 1), left * track.width_at(float(i + 1)))
-			var d := track.point(float(i + 1), right * track.width_at(float(i + 1)))
-			for v: Vector3 in [a,c,b,b,c,d]:
+			for corner: Vector2i in [Vector2i(0, 0), Vector2i(0, 1), Vector2i(1, 0),
+					Vector2i(1, 0), Vector2i(0, 1), Vector2i(1, 1)]:
+				var position := row[j + corner.x] if corner.y == 0 else next_row[j + corner.x]
 				st.set_smooth_group(0)
-				var along := track.distance_at(v.z)
-				st.set_uv(Vector2((v.x - track.center_at(along)) / track.width_at(along), along))
-				st.add_vertex(v)
-				vertices.append(v)
-	_finish_strip(st,current)
+				st.set_uv(Vector2(left if corner.x == 0 else right, float(i + corner.y)))
+				st.add_vertex(position)
+				vertices.append(position)
+		row = next_row
+	_finish_strip(st, current)
+	_track_collision(vertices)
+
+func _track_row(distance: int) -> PackedVector3Array:
+	var row := PackedVector3Array()
+	var d := float(distance)
+	var span := track.width_at(d)
+	for col: int in range(13):
+		row.append(track.point(d, (float(col) / 6.0 - 1.0) * span))
+	return row
+
+func _track_collision(vertices: PackedVector3Array) -> void:
 	var body := StaticBody3D.new()
-	body.name = "ContinuousTrackCollider"
+	body.name = "ContinuousTrackCollider_%d" % int(-vertices[0].z)
 	var shape := ConcavePolygonShape3D.new()
 	shape.set_faces(vertices)
 	shape.backface_collision = true
@@ -392,21 +484,29 @@ func _add_coins() -> void:
 	coin_mesh.bottom_radius = 0.24
 	coin_mesh.height = 0.085
 	coin_mesh.radial_segments = 16
-	var gold := StandardMaterial3D.new()
-	gold.albedo_color = Color("#ffca43")
-	gold.metallic = 0.55
-	gold.roughness = 0.3
-	gold.emission_enabled = true
-	gold.emission = Color("#80500d")
+	var gold := ShaderMaterial.new()
+	gold.shader = preload("res://assets/materials/coin.gdshader")
 	coin_mesh.material = gold
 	var sphere := SphereShape3D.new()
 	sphere.radius = 0.55
 	for line: Vector2 in [
 		Vector2(12, -1.4), Vector2(55, 2.0), Vector2(85, -4.2), Vector2(117, -3.6),
 		Vector2(151, 1.4), Vector2(214, -1.4), Vector2(267, 2.1), Vector2(312, -3.65),
-		Vector2(357, -2.1), Vector2(413, -1.5), Vector2(434, 4.2), Vector2(462, 3.75),
-		Vector2(500, -1.9), Vector2(531, 3.7), Vector2(592, -3.2), Vector2(639, 1.3),
+		Vector2(357, -2.1), Vector2(428, -5.5), Vector2(440, 4.5), Vector2(503, -5.4),
+		Vector2(581, -1.5), Vector2(602, 4.2), Vector2(630, 3.75), Vector2(668, -1.9),
+		Vector2(699, 3.7), Vector2(760, -3.2), Vector2(814, 1.3),
 	]:
+		var group := MultiMeshInstance3D.new()
+		var graphics := MultiMesh.new()
+		graphics.transform_format = MultiMesh.TRANSFORM_3D
+		graphics.mesh = coin_mesh
+		graphics.instance_count = 6
+		group.multimesh = graphics
+		group.position = track.point(line.x + 4.4, line.y)
+		group.visibility_range_end = 55.0
+		group.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		group.custom_aabb = AABB(Vector3(-4.0, -1.5, -8.0), Vector3(8.0, 4.0, 16.0))
+		add_child(group)
 		for j: int in range(6):
 			var d := line.x + float(j) * 1.75
 			var pickup := Area3D.new()
@@ -416,15 +516,10 @@ func _add_coins() -> void:
 			var shape := CollisionShape3D.new()
 			shape.shape = sphere
 			pickup.add_child(shape)
-			var mesh := MeshInstance3D.new()
-			mesh.mesh = coin_mesh
-			mesh.visibility_range_end = 55.0
-			mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			mesh.rotation.x = PI / 2.0
-			pickup.add_child(mesh)
+			graphics.set_instance_transform(j, Transform3D(Basis.IDENTITY, pickup.position - group.position))
 			add_child(pickup)
 			pickups.append(pickup)
-			pickup.body_entered.connect(_collect.bind(pickup))
+			pickup.body_entered.connect(_collect.bind(pickup, graphics, j))
 
 func _build_route(label: String, d: float, side: float, divide: float, length: float, paint: Color) -> void:
 	# The divider physically splits a wider street; the central lane stays open.
@@ -482,13 +577,17 @@ func _build_route(label: String, d: float, side: float, divide: float, length: f
 		_reward(150, label.to_upper())
 		if label == "Raccourci":
 			player.launch()
+		elif label == "Marché":
+			player.award_turbo()
+			audio.play_event("boost")
 	)
 
-func _collect(body: Node3D, pickup: Area3D) -> void:
+func _collect(body: Node3D, pickup: Area3D, graphics: MultiMesh, slot: int) -> void:
 	if waiting_for_start or body != player or player.ended or player.crash_time>0.0 or pickup.is_queued_for_deletion(): return
 	coins += 1
 	audio.play_event("coin")
 	_reward(10,"+1 PIÈCE")
+	graphics.set_instance_transform(slot, Transform3D(Basis.from_scale(Vector3.ZERO), Vector3.ZERO))
 	pickup.queue_free()
 
 func _reward(points: int, title: String) -> void:

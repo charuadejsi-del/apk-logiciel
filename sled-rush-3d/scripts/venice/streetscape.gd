@@ -31,7 +31,7 @@ func build(geometry: Track) -> void:
 
 func walk_height(d: float) -> float:
 	var edge := track.point(d, track.width_at(d)).y
-	var over_canal := smoothstep(201.0, 210.0, d) * (1.0 - smoothstep(384.0, 397.0, d))
+	var over_canal := smoothstep(201.0, 210.0, d) * (1.0 - smoothstep(552.0, 565.0, d))
 	return edge + lerpf(0.20, 0.54, over_canal)
 
 func walk_width(d: float) -> float:
@@ -59,6 +59,8 @@ func _build_banks() -> void:
 		for value: int in range(start, finish):
 			var d := float(value)
 			var e := d + 1.0
+			if value >= Track.FINAL_GAP_START and value < Track.FINAL_GAP_END:
+				continue
 			for side: float in [-1.0, 1.0]:
 				var color := STONE.lerp(TRIM, 0.26 + rng.randf_range(-0.1, 0.14))
 				for band: int in range(4):
@@ -110,8 +112,8 @@ func _snow_drift(d: float, side: float, offset: float) -> void:
 
 func _build_city() -> void:
 	for sector: int in range(6):
-		var starts: Array[float] = [31.0, 50.0, 151.0, 214.0, 398.0, 497.0]
-		var ends: Array[float] = [43.0, 143.0, 204.0, 387.0, 484.0, 657.0]
+		var starts: Array[float] = [31.0, 50.0, 151.0, 214.0, 566.0, 665.0]
+		var ends: Array[float] = [43.0, 143.0, 204.0, 555.0, 652.0, 825.0]
 		for side: float in [-1.0, 1.0]:
 			var d := starts[sector] + rng.randf_range(0.0, 2.0)
 			while d < ends[sector] - 5.5:
@@ -275,6 +277,8 @@ func _build_landmarks() -> void:
 				_tree(d + 1.3, side * (track.width_at(d + 1.3) + walk_width(d + 1.3) - 0.9))
 				_bench(d - 1.7, side * (track.width_at(d - 1.7) + 2.7))
 	_fountain(80.0)
+	_vault(89.5, 1.63, 2.25, 1.0, 4.8, -4.05)
+	_vault(106.0, 1.55, 2.15, 1.15, 3.2, -4.3)
 	batch.flush(self, masonry, "Campo")
 	for d: float in [153.0, 161.0, 171.0, 182.0]:
 		_vault(d, 4.95, 3.0, 2.7, 4.4)
@@ -291,19 +295,53 @@ func _build_landmarks() -> void:
 				_lantern(d, side * (track.width_at(d) + 1.5))
 	_vault(239.0, 5.05, 3.15, 2.45, 4.0)
 	_vault(378.0, 5.05, 2.8, 2.6, 3.5)
+	_vault(399.0, 6.85, 2.55, 2.5, 3.3)
+	_vault(546.0, 7.80, 3.0, 2.7, 4.0)
+	for d: float in [412.0, 423.0, 436.0, 450.0, 466.0, 482.0, 499.0, 516.0, 534.0]:
+		for side: float in [-1.0, 1.0]:
+			_lantern(d, side * (track.width_at(d) + 1.0))
+	_harbor_walk()
+	_final_canal()
 	batch.flush(self, masonry, "CanalCrossings")
-	for d: float in [402.0, 414.0, 425.0, 437.0, 448.0, 458.0, 469.0, 480.0]:
+	for d: float in [570.0, 582.0, 593.0, 605.0, 616.0, 626.0, 637.0, 648.0]:
 		for side: float in [-1.0, 1.0]:
 			_lantern(d, side * (track.width_at(d) + 0.7))
 			_tree(d + 2.2, side * (track.width_at(d + 2.2) + 2.4))
 	batch.flush(self, masonry, "HistoricQuarter")
-	for d: float in [494.0, 512.0, 528.0, 550.0, 568.0, 588.0, 603.0, 620.0, 635.0, 650.0]:
+	for d: float in [662.0, 680.0, 696.0, 718.0, 736.0, 756.0, 771.0, 788.0, 815.0]:
 		for side: float in [-1.0, 1.0]:
 			_lantern(d, side * (track.width_at(d) + 1.25))
-			if d != 650.0:
+			if d < 788.0:
 				_ice_fins(d, side)
 	_finish_portal()
 	batch.flush(self, masonry, "GlacierFinale")
+
+func _harbor_walk() -> void:
+	var decking := Color("#94644a")
+	for d: int in range(409, 543):
+		var from := float(d)
+		var to := from + 1.0
+		var a := track.point(from, -7.65) + Vector3.UP * 0.025
+		var b := track.point(from, -4.1) + Vector3.UP * 0.025
+		var c := track.point(to, -4.1) + Vector3.UP * 0.025
+		var e := track.point(to, -7.65) + Vector3.UP * 0.025
+		batch.quad("wood", decking.lightened(float(d % 4) * 0.035), a, e, c, b)
+		if d % 4 == 0:
+			batch.box("wood", WOOD, a + Vector3.UP * 0.40, Vector3(0.18, 0.84, 0.18))
+		if d % 24 == 0:
+			batch.flush(self, masonry, "HarborQuay")
+
+func _final_canal() -> void:
+	var canal := MeshInstance3D.new()
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(46.0, (Track.FINAL_GAP_END - Track.FINAL_GAP_START) * Track.LONG_SCALE + 0.10)
+	var material := ShaderMaterial.new()
+	material.shader = preload("res://assets/materials/water.gdshader")
+	plane.material = material
+	canal.mesh = plane
+	var midpoint := float(Track.FINAL_GAP_START + Track.FINAL_GAP_END) * 0.5
+	canal.position = track.point(midpoint) - Vector3.UP * 1.5
+	add_child(canal)
 
 func _bridge_deck() -> void:
 	var water := MeshInstance3D.new()
@@ -341,8 +379,8 @@ func _bridge_deck() -> void:
 			var p := track.point(d)
 			batch.box("stone", STONE.darkened(0.07), p + Vector3.UP * 0.035, Vector3(8.05, 0.07, 0.22))
 
-func _vault(d: float, half: float, spring: float, rise: float, depth: float) -> void:
-	var base := track.point(d)
+func _vault(d: float, half: float, spring: float, rise: float, depth: float, offset := 0.0) -> void:
+	var base := track.point(d, offset)
 	var vault_top := spring + rise + 0.85
 	var skew := track.tangent_at(d).x
 	for side: float in [-1.0, 1.0]:

@@ -2,7 +2,9 @@ extends Node3D
 
 const Race = preload("res://scenes/levels/Level_01.tscn")
 const Level = preload("res://scripts/core/level.gd")
-const INTRO_SECONDS := 2.25
+const Opening = preload("res://scripts/venice/opening_shot.gd")
+const Records = preload("res://scripts/core/venice_records.gd")
+const INTRO_SECONDS := 4.05
 const COUNTDOWN_SECONDS := 3.0
 
 enum Screen { INTRO, MENU, COUNTDOWN, RACE }
@@ -13,12 +15,19 @@ var level: Level
 var menu: VBoxContainer
 var subtitle: Label
 var title: Label
+var strap: Label
 var intro_skip: Button
 var play: Button
 var sound: Button
 var quality: Button
 var counter: Label
 var shade: ColorRect
+var credit: Label
+var cut: ColorRect
+var opening: Opening
+var record_line: Label
+var ghost: Button
+var style: Button
 var muted := false
 var low := false
 var arabic := false
@@ -31,6 +40,9 @@ func _ready() -> void:
 	low = Engine.max_fps == 30
 	muted = level.audio.muted
 	_refresh_options()
+	opening = Opening.new()
+	add_child(opening)
+	opening.build(level.track, level.player, level.camera)
 	_apply_screen()
 	_intro_pose(0.0)
 
@@ -38,8 +50,11 @@ func _process(delta: float) -> void:
 	clock += delta
 	match screen:
 		Screen.INTRO:
-			_intro_pose(smoothstep(0.0, INTRO_SECONDS, clock))
-			title.modulate.a = smoothstep(0.10, 0.62, clock)
+			_intro_pose(clock)
+			title.modulate.a = smoothstep(2.54, 3.19, clock)
+			strap.modulate.a = title.modulate.a
+			credit.modulate.a = smoothstep(2.58, 3.34, clock)
+			cut.color.a = 0.86 * (1.0 - smoothstep(0.0, 0.17, absf(clock - Opening.CUT)))
 			if clock >= INTRO_SECONDS:
 				_show_menu()
 		Screen.MENU:
@@ -55,10 +70,16 @@ func _process(delta: float) -> void:
 				level.hud.flash(_words("C’EST PARTI !", "انطلق!"))
 
 func _intro_pose(t: float) -> void:
-	var d := lerpf(7.0, 19.0, t)
+	opening.pose(t)
+
+func _menu_pose() -> void:
+	var d := 19.0
 	level.player.position = level.track.point(d) + Vector3.UP * 0.66
-	level.player.visual.rotation.y = atan2(-level.track.tangent_at(d).x, -level.track.tangent_at(d).z)
-	_preview(lerpf(2.0, 13.0, t), lerpf(15.7, 5.8, t), lerpf(7.0, 3.8, t), lerpf(13.0, 22.0, t))
+	level.player.visual.rotation.z = 0.0
+	var tangent := level.track.tangent_at(d)
+	level.player.visual.rotation.y = atan2(-tangent.x, -tangent.z)
+	level.camera.fov = 69.0
+	_preview(13.0, 5.8, 3.8, 22.0)
 
 func _preview(d: float, side: float, height: float, focus: float) -> void:
 	level.camera.position = level.track.point(d, side) + Vector3.UP * height
@@ -67,7 +88,8 @@ func _preview(d: float, side: float, height: float, focus: float) -> void:
 func _show_menu() -> void:
 	if screen != Screen.INTRO:
 		return
-	_intro_pose(1.0)
+	opening.queue_free()
+	_menu_pose()
 	_change_screen(Screen.MENU)
 
 func _start_countdown() -> void:
@@ -88,13 +110,21 @@ func _change_screen(next: Screen) -> void:
 
 func _apply_screen() -> void:
 	shade.visible = screen == Screen.INTRO or screen == Screen.MENU
+	cut.visible = screen == Screen.INTRO
+	credit.visible = screen == Screen.INTRO or screen == Screen.MENU
+	credit.modulate.a = 1.0 if screen == Screen.MENU else 0.0
 	intro_skip.visible = screen == Screen.INTRO
 	menu.visible = screen == Screen.INTRO or screen == Screen.MENU
 	subtitle.visible = screen == Screen.MENU
 	play.visible = screen == Screen.MENU
 	sound.get_parent().visible = screen == Screen.MENU
+	ghost.get_parent().visible = screen == Screen.MENU
+	record_line.visible = screen == Screen.MENU
+	if screen == Screen.INTRO:
+		title.modulate.a = 0.0
 	if screen == Screen.MENU:
 		title.modulate.a = 1.0
+		strap.modulate.a = 1.0
 		play.grab_focus()
 	counter.visible = screen == Screen.COUNTDOWN
 
@@ -120,7 +150,7 @@ func _restart(back_to_menu: bool) -> void:
 	level.set_menu_preferences(low, muted)
 	_refresh_options()
 	if back_to_menu:
-		_intro_pose(1.0)
+		_menu_pose()
 		_change_screen(Screen.MENU)
 	else:
 		_start_countdown()
@@ -129,6 +159,11 @@ func _restart(back_to_menu: bool) -> void:
 func _refresh_options() -> void:
 	sound.text = _words("Son coupé", "الصوت مغلق") if muted else _words("Son activé", "الصوت شغّال")
 	quality.text = "30 FPS" if low else "60 FPS"
+	var best := level.records.best
+	record_line.text = ((_words("Record  %.2f s", "الرقم القياسي  %.2f ث") % best)
+		if best > 0.0 else _words("Record  —", "الرقم القياسي  —"))
+	ghost.text = _words("Fantôme : oui", "الشبح: نعم") if level.records.show_ghost else _words("Fantôme : non", "الشبح: لا")
+	style.text = Records.COLOR_NAMES[level.records.equipped]
 
 func _words(french: String, arab: String) -> String:
 	return arab if arabic else french
@@ -142,6 +177,11 @@ func _build_interface() -> void:
 	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	overlay.add_child(shade)
 	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	cut = ColorRect.new()
+	cut.color = Color(0.02, 0.05, 0.08, 0.0)
+	cut.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	overlay.add_child(cut)
+	cut.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 	menu = VBoxContainer.new()
 	menu.add_theme_constant_override("separation", 14)
@@ -151,16 +191,17 @@ func _build_interface() -> void:
 	menu.set_anchor(SIDE_TOP, 0.08, true)
 	title = _label("SLED RUSH 3D", 47, Color("#f1f7ff"))
 	menu.add_child(title)
-	var strap := _label("WORLD TOUR", 18, Color("#8df0dc"))
+	strap = _label("WORLD TOUR", 18, Color("#8df0dc"))
 	menu.add_child(strap)
+	strap.modulate.a = 0.0
 
 	var lower := VBoxContainer.new()
 	lower.add_theme_constant_override("separation", 13)
 	overlay.add_child(lower)
 	lower.set_anchor(SIDE_LEFT, 0.12, true)
 	lower.set_anchor(SIDE_RIGHT, 0.88, true)
-	lower.set_anchor(SIDE_TOP, 0.66, true)
-	subtitle = _label(_words("VENISE 01 · 990 m", "البندقية 01 · 990 م"), 22, Color("#e0f5f6"))
+	lower.set_anchor(SIDE_TOP, 0.58, true)
+	subtitle = _label(_words("VENISE 01 · 1 242 m", "البندقية 01 · 1 242 م"), 22, Color("#e0f5f6"))
 	lower.add_child(subtitle)
 	play = _button(_words("Commencer à jouer", "ابدأ اللعب"), true)
 	play.pressed.connect(_start_countdown)
@@ -184,6 +225,34 @@ func _build_interface() -> void:
 		level.set_menu_preferences(low, muted, true)
 		_refresh_options()
 	)
+
+	var extras := HBoxContainer.new()
+	extras.add_theme_constant_override("separation", 12)
+	lower.add_child(extras)
+	ghost = _button("", false)
+	ghost.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	extras.add_child(ghost)
+	ghost.pressed.connect(func() -> void:
+		level.records.show_ghost = not level.records.show_ghost
+		level.records.save()
+		_refresh_options()
+	)
+	style = _button("", false)
+	style.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	extras.add_child(style)
+	style.pressed.connect(func() -> void:
+		level.records.cycle_color()
+		level.apply_race_style()
+		_refresh_options()
+	)
+	record_line = _label("", 18, Color("#bcece7"))
+	lower.add_child(record_line)
+
+	credit = _label("Powered by Fares", 20, Color("#d4fcf5"))
+	overlay.add_child(credit)
+	credit.set_anchor(SIDE_LEFT, 0.19, true)
+	credit.set_anchor(SIDE_RIGHT, 0.81, true)
+	credit.set_anchor(SIDE_TOP, 0.942, true)
 
 	intro_skip = _button(_words("Passer", "تخطّي"), false)
 	overlay.add_child(intro_skip)

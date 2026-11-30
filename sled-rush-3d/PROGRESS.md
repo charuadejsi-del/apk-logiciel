@@ -53,3 +53,11 @@ Référence Git V0.2.1 à 89c7ac0. Le cahier des charges V2 et la capture Androi
 - Écran d'accueil 3D avec introduction animée de 2,25 s et bouton de saut, bouton pour lancer le niveau et compte à rebours de trois secondes. Menus en français et en arabe selon la langue de l'appareil, boutons son et 30/60 FPS. L'icône Android (classique et adaptative) et le démarrage Godot utilisent l'identité Sled Rush.
 - Les couleurs, les pictogrammes de l'icône et les placements du parcours sont originaux. Les tests de format, de toucher et de performances sur téléphone physique restent à compléter.
 - [GitHub Actions 46348352620](https://github.com/charuadejsi-del/apk-logiciel/actions/runs/46348352620) : 45 assertions réussies et APK signé. Les icônes Android, l'image d'ouverture et la scène de démarrage ont été vérifiées dans l'APK téléchargé. SHA-256 : `105cffa0c481b201d9012604785d62c7bd7f3b72f7724804dc47f1bd9e9d2779`.
+
+## Venise 01 — V0.5.0
+- 1 242 m et 44,5 s sur la descente de test sans reprise. Vitesses de départ, croisière et turbo : 15, 25 et 42 m/s. Le canal reste à 26 m/s.
+- Deux plans 3D pour l'ouverture, la gondole au niveau de l'eau puis la descente du personnage, avec « Powered by Fares » et un bouton Passer.
+- Port avec quai latéral, embarcations, régate facultative, radeau mobile, anneau d'or et turbo de réception. Passage latéral couvert au marché, marches dans le quartier et saut au-dessus d'une véritable coupure dans la piste avant l'arrivée.
+- Sept chronos intermédiaires, record local pour les parties sans reprise, fantôme facultatif, trois médailles, quatre défis en rotation et deux couleurs de bouée à débloquer.
+- Pièces regroupées en MultiMesh et animées dans le shader, interfaces actualisées à 10 Hz, bateaux éloignés au repos, collisions segmentées. Le profil 30 FPS limite le champ de rendu et coupe les ombres dynamiques.
+- Comparaison logicielle Linux/llvmpipe sur les 12 premières secondes à 405 × 720 : au profil 30 FPS, P95 de 81,8 ms en V0.4.0 et 36,2 ms en V0.5.0. Au profil 60 FPS, P95 de 103,4 ms et 89,3 ms. Le téléphone et le blocage signalé par le joueur restent à vérifier en conditions réelles.

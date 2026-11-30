@@ -25,6 +25,7 @@ var launch_pending: bool = false
 var water_mode: bool = false
 var launch_count: int = 0
 var checkpoint_index: int = 0
+var tube_material: StandardMaterial3D
 @onready var visual: Node3D = $VisualRoot
 
 func _ready() -> void:
@@ -45,6 +46,7 @@ func _make_rider() -> void:
 	ring.ring_segments = 20
 	var tube := _piece(ring, Vector3(0,-0.34,0), Color("#0866d8"), "tube")
 	tube.scale.y = 0.84
+	tube_material = tube.material_override as StandardMaterial3D
 	_disc(Vector3(0,-0.36,0),0.35,0.12,navy,"tube")
 	for i: int in range(8):
 		var a: float = TAU*float(i)/8.0
@@ -174,16 +176,20 @@ func _physics_process(delta: float) -> void:
 			checkpoint_index = i
 			checkpoint = track.point(Track.CHECKPOINTS[i])+Vector3.UP*0.65
 
-func launch() -> void:
-	if boost_time > 0.0 or ended or crash_time > 0.0:
+func launch(turbo := true) -> void:
+	if boost_time > 0.0 or in_jump or ended or crash_time > 0.0:
 		return
-	boost_time = 1.55
-	speed = 36.0
+	if turbo:
+		award_turbo()
 	in_jump = true
 	airborne_ticks = 0
 	launch_pending = true
 	launch_count += 1
 	launched.emit()
+
+func award_turbo() -> void:
+	boost_time = 1.55
+	speed = 36.0
 
 func crash(incoming: Vector3) -> void:
 	if ended or crash_time > 0.0: return

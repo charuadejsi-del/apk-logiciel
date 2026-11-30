@@ -18,6 +18,9 @@ var restart: Button
 var quality: Button
 var mute: Button
 var menu_button: Button
+var challenge_label: Label
+var medal_label: Label
+var split_label: Label
 var safe_top: float = 0.0
 var safe_bottom: float = 0.0
 var flash_time: float = 0.0
@@ -112,6 +115,9 @@ func _ready() -> void:
 	progress_fill.bg_color = Color("#80d6dc")
 	progress.add_theme_stylebox_override("fill", progress_fill)
 	stack.add_child(progress)
+	challenge_label = _label("", 13)
+	challenge_label.modulate = Color("#99e6dd")
+	stack.add_child(challenge_label)
 	banner=_label("Glisse pour diriger",22)
 	banner.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 	add_child(banner)
@@ -132,16 +138,23 @@ func _ready() -> void:
 	result.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	result.offset_left=-190
 	result.offset_right=190
-	result.offset_top=-130
-	result.offset_bottom=130
+	result.offset_top=-233
+	result.offset_bottom=233
 	var contents := VBoxContainer.new()
 	result.add_child(contents)
 	var title := _label("ARRIVÉE !",38)
 	title.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 	contents.add_child(title)
-	result_label=_label("",23)
+	medal_label = _label("", 23)
+	medal_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	medal_label.modulate = Color("#ffd585")
+	contents.add_child(medal_label)
+	result_label=_label("",17)
 	result_label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 	contents.add_child(result_label)
+	split_label = _label("", 14)
+	split_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	contents.add_child(split_label)
 	var again := _button("Rejouer")
 	contents.add_child(again)
 	again.pressed.connect(func() -> void: replay_requested.emit())
@@ -200,10 +213,36 @@ func set_sector(value: String) -> void:
 	sector_label.text=value
 func set_coins(value: int) -> void:
 	coin_label.text="%d pièces" % value
-func show_finish(time: float,retries: int,coins: int,score: int) -> void:
-	finished=true
-	banner.text=""
-	result_label.text="%.2f s\n%d pièces  •  %d reprises\n%d points" % [time,coins,retries,score]
+func show_finish(time: float, retries: int, coins: int, score: int,
+		outcome: Dictionary, splits: PackedFloat32Array) -> void:
+	finished = true
+	banner.text = ""
+	medal_label.text = "MÉDAILLE " + str(outcome["medal"])
+	var comparison := "Nouveau record !" if outcome["new_record"] else ""
+	if comparison.is_empty() and float(outcome["old_best"]) > 0.0:
+		comparison = "%+.2f s / record" % float(outcome["delta"])
+	var unlocked := ""
+	if int(outcome["unlocked"]) & 2:
+		unlocked += "
+Couleur or débloquée"
+	if int(outcome["unlocked"]) & 4:
+		unlocked += "
+Couleur glace débloquée"
+	result_label.text = "%.2f s   ·   %d pts
+%d pièces   ·   %d reprises
+%s
+%s%s" % [
+		time, score, coins, retries, comparison,
+		"Défi réussi" if outcome["goal"] else "Défi à retenter", unlocked
+	]
+	var labels: Array[String] = ["Pont", "Place", "Arches", "Canal", "Port", "Quartier", "Glace"]
+	var previous: PackedFloat32Array = outcome["previous_splits"]
+	var lines := PackedStringArray()
+	for index: int in range(mini(labels.size(), splits.size())):
+		var diff := "  (%+.1f)" % (splits[index] - previous[index]) if previous.size() == labels.size() else ""
+		lines.append("%s  %.1f s%s" % [labels[index], splits[index], diff])
+	split_label.text = "
+".join(lines)
 	result.show()
 
 func set_action(score: int,combo: int,speed: float,turbo: bool,crashing: bool) -> void:
