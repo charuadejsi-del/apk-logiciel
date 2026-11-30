@@ -10,3 +10,6 @@ Capture utilisateur : installation Godot, SDK, import et smoke tests affichés r
 
 ## Partie 1 — diagnostic confirmé par les logs CI
 Run 46338531306, job 141584419149 : Godot 4.3 import réussi, 12 assertions de smoke tests PASS, FAILURES: 0, descente neutre 24,75 s, 6 secteurs, 3 boosts, reprise après chute. Le rendu dummy headless émet des erreurs mesh_get_surface_count lors de la libération des scènes ; non bloquantes pour les assertions, à examiner avec le renderer réel. Export refusé explicitement : Min SDK et Target SDK ne peuvent être surchargés sans Gradle. Retrait de ces deux surcharges ; le template Android officiel définit les SDK par défaut. La signature et la vérification restent obligatoires. Nouvelle exécution et APK non confirmés à ce stade. Aucune autorisation de partie 2.
+
+## Partie 1 — second blocage export
+Run 46339040370, job 141586053780 : tests réussis, les deux erreurs SDK ont disparu ; Godot retourne un message de configuration vide. Le code source officiel 4.3-stable (platform/android/export/export_plugin.cpp, has_valid_project_configuration) rend ETC2/ASTC obligatoire sans message explicite si absent. Activation de rendering/textures/vram_compression/import_etc2_astc dans project.godot. Référence https://github.com/godotengine/godot/issues/89910. Nouvelle CI à vérifier.
