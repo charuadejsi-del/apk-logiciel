@@ -35,15 +35,21 @@ jobs:
           mkdir -p "$HOME/.local/share/godot/export_templates/4.3.stable"
           cp -a /tmp/godot-templates/templates/. "$HOME/.local/share/godot/export_templates/4.3.stable/"
           godot --version
-      - name: Configure Android SDK
+      - name: Configure Android SDK and signing tools
         shell: bash
         run: |
           set -euo pipefail
           sdk="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           "$sdk/cmdline-tools/latest/bin/sdkmanager" --install "platform-tools" "build-tools;34.0.0" "platforms;android-34"
-          mkdir -p "$HOME/.config/godot" "$HOME/.android"
-          keytool -genkeypair -keystore "$HOME/.android/sled-debug.keystore" -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
-          cat > "$HOME/.config/godot/editor_settings-4.3.tres" <<EOF
+          export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+          mkdir -p "$XDG_CONFIG_HOME/godot" "$HOME/.android"
+          echo "XDG_CONFIG_HOME=$XDG_CONFIG_HOME" >> "$GITHUB_ENV"
+          echo "SLED_ANDROID_SDK=$sdk" >> "$GITHUB_ENV"
+          test -x "$sdk/build-tools/34.0.0/apksigner"
+          test -x "$sdk/build-tools/34.0.0/zipalign"
+          "$sdk/build-tools/34.0.0/apksigner" version
+          keytool -genkeypair -storetype PKCS12 -keystore "$HOME/.android/sled-debug.keystore" -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          cat > "$XDG_CONFIG_HOME/godot/editor_settings-4.3.tres" <<EOF
           [gd_resource type="EditorSettings" format=3]
           [resource]
           export/android/java_sdk_path = "$JAVA_HOME"
@@ -68,14 +74,34 @@ jobs:
           timeout 150 godot --headless --fixed-fps 60 --script res://tests/smoke.gd 2>&1 | tee /tmp/sled-smoke.log
           if grep -E 'SCRIPT ERROR|Parse Error|Failed to load script' /tmp/sled-smoke.log; then exit 1; fi
           grep -q 'FAILURES: 0' /tmp/sled-smoke.log
-      - name: Export signed debug APK
+      - name: Export unsigned debug APK from Godot
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p build
-          godot --headless --export-debug Android build/sled-rush-3d-debug.apk 2>&1 | tee /tmp/sled-export.log
+          # Modify only the ephemeral runner copy, never the tracked preset.
+          cp export_presets.cfg /tmp/sled-export-presets.cfg
+          trap 'cp /tmp/sled-export-presets.cfg export_presets.cfg' EXIT
+          sed -i 's/^package\/signed=true$/package\/signed=false/' export_presets.cfg
+          grep -q '^package/signed=false$' export_presets.cfg
+          godot --headless --path "$PWD" --export-debug Android "$PWD/build/sled-unsigned.apk" 2>&1 | tee /tmp/sled-export.log
+          test -s build/sled-unsigned.apk
+          unzip -tq build/sled-unsigned.apk
+      - name: Align sign and verify installable debug APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          exec > >(tee /tmp/sled-signing.log) 2>&1
+          tools="$SLED_ANDROID_SDK/build-tools/34.0.0"
+          "$tools/zipalign" -f -p 4 build/sled-unsigned.apk build/sled-aligned.apk
+          "$tools/apksigner" sign --ks "$HOME/.android/sled-debug.keystore" --ks-key-alias androiddebugkey --ks-pass pass:android --key-pass pass:android --out build/sled-rush-3d-debug.apk build/sled-aligned.apk
+          "$tools/apksigner" verify --verbose --print-certs build/sled-rush-3d-debug.apk
+          "$tools/zipalign" -c -p 4 build/sled-rush-3d-debug.apk
+          "$tools/aapt" dump badging build/sled-rush-3d-debug.apk | tee /tmp/sled-badging.log
+          grep -q "package: name='com.sledrush.worldtour'" /tmp/sled-badging.log
           test -s build/sled-rush-3d-debug.apk
-          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose build/sled-rush-3d-debug.apk
+          sha256sum build/sled-rush-3d-debug.apk
+          rm -f build/sled-unsigned.apk build/sled-aligned.apk
       - uses: actions/upload-artifact@v4
         with:
           name: sled-rush-android-debug
