@@ -3,6 +3,7 @@ signal mute_requested
 signal replay_requested
 signal menu_requested
 signal next_requested
+signal journey_requested
 signal quality_requested(low: bool)
 const SpeedOverlay = preload("res://scripts/core/speed_overlay.gd")
 var overlay: SpeedOverlay
@@ -20,6 +21,10 @@ var quality: Button
 var mute: Button
 var menu_button: Button
 var next_button: Button
+var journey_button: Button
+var challenge_time := 0.0
+var split_hint: Label
+var split_time := 0.0
 var split_names: Array[String] = ["Pont", "Place", "Arches", "Canal", "Port", "Quartier", "Glace"]
 var challenge_label: Label
 var medal_label: Label
@@ -158,6 +163,10 @@ func _ready() -> void:
 	split_label = _label("", 14)
 	split_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	contents.add_child(split_label)
+	journey_button = _button("Carte de voyage")
+	contents.add_child(journey_button)
+	journey_button.pressed.connect(func() -> void: journey_requested.emit())
+	journey_button.hide()
 	next_button = _button("Étape suivante")
 	contents.add_child(next_button)
 	next_button.pressed.connect(func() -> void: next_requested.emit())
@@ -168,6 +177,15 @@ func _ready() -> void:
 	contents.add_child(menu_button)
 	menu_button.pressed.connect(func() -> void: menu_requested.emit())
 	result.hide()
+	split_hint = _label("", 19)
+	split_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	add_child(split_hint)
+	split_hint.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	split_hint.offset_left = -170
+	split_hint.offset_right = 170
+	split_hint.offset_top = 112
+	split_hint.offset_bottom = 142
+	challenge_label.hide()
 	flash_time=4.0
 	get_viewport().size_changed.connect(_update_safe_area)
 	_update_safe_area()
@@ -208,6 +226,37 @@ func _process(delta: float) -> void:
 	if flash_time>0.0:
 		flash_time-=delta
 		if flash_time<=0.0: banner.text=""
+	if challenge_time > 0.0:
+		challenge_time -= delta
+		if challenge_time <= 0.0:
+			challenge_label.hide()
+	if split_time > 0.0:
+		split_time -= delta
+		split_hint.modulate.a = clampf(split_time / 0.4, 0.0, 1.0)
+
+## Objective information shows only when it helps or changes.
+func show_challenge(text: String, seconds: float) -> void:
+	challenge_label.text = text
+	challenge_label.show()
+	challenge_time = seconds
+
+## Brief gap to the best run at a memorable point (fountain, regatta, ...).
+func show_split(place: String, ahead: float) -> void:
+	split_hint.text = "%s  %+.2f s" % [place, ahead]
+	split_hint.add_theme_color_override("font_color", Color("#9ff0a8") if ahead <= 0.0 else Color("#ffb38a"))
+	split_hint.modulate.a = 1.0
+	split_time = 1.8
+
+func show_training(time: float, best: float, label: String) -> void:
+	finished = true
+	banner.text = ""
+	medal_label.text = "ENTRAÎNEMENT"
+	var record := "Nouveau meilleur passage !" if best <= 0.0 or time < best else "Meilleur passage  %.2f s" % best
+	result_label.text = "%s\n%.2f s\n%s\n(hors records de campagne)" % [label, time, record]
+	split_label.text = ""
+	next_button.hide()
+	journey_button.hide()
+	result.show()
 func flash(value: String) -> void:
 	if finished: return
 	banner.text=value

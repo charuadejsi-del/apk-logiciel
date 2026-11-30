@@ -211,6 +211,13 @@ func launch(turbo := true) -> void:
 	launch_count += 1
 	launched.emit()
 
+## Adds part of the existing turbo (wake charges); never exceeds a full pad's duration.
+func add_turbo(seconds: float) -> void:
+	if ended or crash_time > 0.0:
+		return
+	boost_time = minf(boost_time + seconds, 1.55)
+	speed = maxf(speed, 32.0)
+
 func award_turbo() -> void:
 	boost_time = 1.55
 	speed = 36.0

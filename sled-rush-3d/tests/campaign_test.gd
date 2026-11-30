@@ -107,3 +107,38 @@ func _verify_saves() -> void:
 	check(not slower["new_record"] and is_equal_approx(again.best, 61.5) and again.best_medal == "OR",
 		"replaying slower keeps the best record and medal")
 	check(Records.next_stage(summary) == 4, "with all stages done Jouer goes back to the last played")
+	# Passport: five distinct stamps unlock the Carnival tube and keep earlier colours.
+	for index: int in range(Campaign.COUNT):
+		var r := Records.new()
+		r.configure(index)
+		r.save_path = dir + ("/venice_1242.cfg" if index == 0 else "/stage_%d.cfg" % (index + 1))
+		r.summary_path = dir + "/summary.cfg"
+		r.style_path = dir + "/venice_1242.cfg"
+		r.load_preferences()
+		r.stamp_taken = index != 4
+		r.finish(90.0, 1, 0, false, 0, false, PackedVector3Array(), PackedFloat32Array())
+	summary = Records.load_summary(dir + "/summary.cfg", dir + "/venice_1242.cfg", true)
+	check(summary["passport"] == 15, "four stamps recorded, the fifth still missing")
+	var style := ConfigFile.new()
+	style.load(dir + "/venice_1242.cfg")
+	check((int(style.get_value("style", "unlocked", 1)) & Records.CARNIVAL_SKIN) == 0, "Carnival tube stays locked with four stamps")
+	var last := Records.new()
+	last.configure(4)
+	last.save_path = dir + "/stage_5.cfg"
+	last.summary_path = dir + "/summary.cfg"
+	last.style_path = dir + "/venice_1242.cfg"
+	last.load_preferences()
+	last.stamp_taken = true
+	last.finish(85.0, 0, 0, true, 1, true, PackedVector3Array(), PackedFloat32Array())
+	last.finish(84.0, 0, 0, true, 1, true, PackedVector3Array(), PackedFloat32Array())
+	summary = Records.load_summary(dir + "/summary.cfg", dir + "/venice_1242.cfg", true)
+	style.load(dir + "/venice_1242.cfg")
+	var owned := int(style.get_value("style", "unlocked", 1))
+	check(summary["passport"] == 31, "fifth stamp completes the passport; collecting it again changes nothing")
+	check((owned & Records.CARNIVAL_SKIN) != 0 and (owned & 2) != 0, "Carnival tube unlocked and the gold tube kept")
+	var stage_best: float = summary["stages"][4]["best"]
+	var first := Records.save_training(4, 12.5, dir + "/summary.cfg")
+	var second := Records.save_training(4, 13.0, dir + "/summary.cfg")
+	summary = Records.load_summary(dir + "/summary.cfg", dir + "/venice_1242.cfg", true)
+	check(first == 0.0 and is_equal_approx(second, 12.5) and is_equal_approx(summary["stages"][4]["training"], 12.5)
+		and is_equal_approx(summary["stages"][4]["best"], stage_best), "training best kept apart from the campaign record")

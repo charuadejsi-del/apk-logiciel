@@ -7,17 +7,29 @@ const COUNT := 5
 const VERSION := 1
 
 const NAMES: Array[String] = [
-	"La première descente", "Le marché du Rialto", "La régate du Grand Canal",
-	"Les lanternes de Cannaregio", "La grande finale de la lagune",
+	"Le Pont des cloches", "Le marché du Rialto", "La régate du Grand Canal",
+	"Le Carnaval des lanternes", "Le Dernier Saut sur la lagune",
 ]
 const NAMES_AR: Array[String] = [
-	"الانحدار الأول", "سوق ريالتو", "سباق القناة الكبرى", "فوانيس كاناريجيو", "النهائي الكبير في البحيرة",
+	"جسر الأجراس", "سوق ريالتو", "سباق القناة الكبرى", "كرنفال الفوانيس", "القفزة الأخيرة على البحيرة",
 ]
+## Venice passport: one stamp per stage, each behind an observable clue.
+const STAMPS: Array[String] = ["Pont", "Chariot", "Rame", "Masque", "Fanion"]
+const STAMPS_AR: Array[String] = ["الجسر", "العربة", "المجداف", "القناع", "الراية"]
+## Stamp placement: [d, lane offset, height above the surface].
+const STAMP_SPOTS: Array = [[96.0, -4.3, 0.9], [222.0, -5.3, 0.9], [431.0, 6.6, 2.4], [463.0, -4.6, 0.9], [1336.0, 4.4, 0.9]]
+## Signature passages for targeted training: [label, start d (with approach), end d].
+const PASSAGES: Array = [
+	["Le rideau de neige", 40.0, 130.0], ["La galerie et le chariot", 140.0, 290.0],
+	["Le sillage de la régate", 270.0, 575.0], ["La ruelle des lanternes", 360.0, 500.0],
+	["Le dernier saut", 1180.0, 1440.0],
+]
+const PASSAGES_AR: Array[String] = ["ستار الثلج", "الرواق والعربة", "أثر سباق القوارب", "زقاق الفوانيس", "القفزة الأخيرة"]
 ## Gold needs no recovery and a time at or under the first value; silver needs the second.
 const MEDALS: Array = [[44.0, 49.0], [61.0, 67.0], [62.0, 68.0], [65.0, 71.0], [80.5, 87.0]]
 const CHALLENGES: Array[String] = [
-	"", "Traverse la galerie sans perdre ton combo", "Gagne la régate",
-	"Passe toutes les lanternes en une descente", "Réussis le saut final et finis avec un combo",
+	"", "Franchis la galerie sans choc", "Gagne la régate",
+	"Passe les trois lanternes de la ruelle", "Réussis le saut final et finis avec un combo",
 ]
 
 static func title(index: int, arabic := false) -> String:
@@ -49,7 +61,10 @@ static func _rialto() -> Dictionary:
 		"ramps": [[548.0, 1.7, 5.0], [760.0, 1.5, 4.6]],
 		"boosts": [120.0, 545.0, 755.0, 1060.0],
 		# Choice: the left lane of the square is a pillared gallery, shorter to the exit turbo.
-		"routes": [["Galerie", 222.0, -1.0, 2.6, 70.0, Color("#e8a940"), "turbo"]],
+		"routes": [["Galerie", 222.0, -1.0, 2.6, 70.0, Color("#e8a940"), ""]],
+		"launch_turbo": [[192.0, -5.3, 4.6]],
+		"fountain": [181.0, -2.6],
+		"bunting": [266.0, 280.0, 294.0, 308.0],
 		"hazards": [
 			[40, 2.6, "crate"], [95, -2.8, "barrier"], [118, 3.0, "crate"], [168, 4.4, "barrier"],
 			[255, 4.8, "crate"], [318, -2.9, "barrier"], [352, 2.7, "crate"], [404, -2.6, "crate"],
@@ -67,7 +82,8 @@ static func _rialto() -> Dictionary:
 			[4.0, 58.0, 0], [64.0, 138.0, 4], [142.0, 286.0, 1], [294.0, 408.0, 2],
 			[412.0, 638.0, 4], [644.0, 788.0, 1], [792.0, 1018.0, 4], [1024.0, 1080.0, 0, [-1.0]],
 		],
-		"cart": [700.0, -5.8, -2.4, 70.0],
+		# Synced cart: [trigger d, shop d, shop x, crossing d, crossing x, push-out s, crossing s]
+		"cart": [170.0, 244.0, 7.2, 258.0, 0.6, 2.4, 3.6],
 		"gallery": [196.0, 252.0],
 		"splits": [[140.0, "Livraison"], [290.0, "Marché"], [500.0, "Galeries"], [790.0, "Erbe"], [1120.0, "Pont"]],
 		"light": {"sun": Vector3(-36, -48, 0), "color": Color("#fff1d8"), "energy": 0.78,
@@ -107,7 +123,10 @@ static func _regatta() -> Dictionary:
 			[2.0, 48.0, 0], [56.0, 264.0, 3], [276.0, 334.0, 2], [346.0, 580.0, 3, [-1.0]],
 			[590.0, 652.0, 3], [662.0, 846.0, 3], [852.0, 946.0, 2], [952.0, 1086.0, 3], [1092.0, 1146.0, 0],
 		],
-		"rival": [292.0, 560.0, -5.2, 26.5, 12.0],
+		"rival": [292.0, 560.0, -5.2, 26.5, 4.0],
+		"wake": true,
+		"delivery": [60.0, 18.0],
+		"rival_vault": [432.0, -5.2],
 		"bridges": [305.0],
 		"splits": [[270.0, "Grand Canal"], [580.0, "Régate"], [850.0, "San Marco"], [1150.0, "Arrivée"]],
 		"light": {"sun": Vector3(-42, -62, 0), "color": Color("#fff6e6"), "energy": 0.82,
@@ -157,6 +176,9 @@ static func _cannaregio() -> Dictionary:
 			[526.0, 648.0, 4], [656.0, 816.0, 3], [830.0, 946.0, 2], [952.0, 1078.0, 4], [1084.0, 1166.0, 0],
 		],
 		"courtyard": 335.0,
+		"reflections": [396.0, 408.0, 420.0],
+		"moon_cart": [255.0, 318.0, 11.0, -11.0, 5.0],
+		"musicians": [362.0, -7.0],
 		"footbridges": [535.0, 565.0, 610.0],
 		"splits": [[290.0, "Porches"], [530.0, "Cour"], [830.0, "Canal"], [1170.0, "Mori"]],
 		"light": {"sun": Vector3(-14, -112, 0), "color": Color("#ffb36b"), "energy": 0.92,
@@ -201,6 +223,8 @@ static func _lagoon() -> Dictionary:
 		],
 		"rival": [440.0, 800.0, 5.2, 26.6, 12.0],
 		"final_ring": [1316.0, 4.4, 3.4],
+		"landing_flags": [1336.0, 4.4, 1.7],
+		"beacon": true,
 		"splits": [[430.0, "Pierre"], [870.0, "Lagune"], [1290.0, "Glace"], [1440.0, "Arrivée"]],
 		"light": {"sun": Vector3(-28, -150, 0), "color": Color("#ffe4c4"), "energy": 0.86,
 			"top": Color("#4d7fb8"), "horizon": Color("#f3d6c3"), "ambient": Color("#d8dff5"), "fog": Color("#dfe4ee")},

@@ -9,6 +9,11 @@ var surface_loops: Array[AudioStreamWAV] = []
 var fx: AudioStreamPlayer
 var clips: Dictionary = {}
 var muted: bool = false
+var ambience: AudioStreamPlayer
+var ambience_db := -24.0
+var ambience_trim := 0.0
+var duck_time := 0.0
+const AMBIENCES: Array[String] = ["amb_bells", "amb_market", "amb_canal", "amb_lanterns", "amb_lagoon"]
 # Synthesis runs once per process: levels are rebuilt on every replay and regenerating ~0.5 M
 # samples in GDScript each time caused a visible pause on phones.
 static var _cache: Dictionary = {}
@@ -34,6 +39,15 @@ func _ready() -> void:
 	clips["motif"] = _wave("motif", 2.4, false)
 	clips["finale"] = _wave("finale", 4.2, false)
 	clips["bell"] = _wave("bell", 3.0, false)
+	clips["port_bell"] = _wave("port_bell", 2.0, false)
+	clips["stamp"] = _wave("stamp", 0.7, false)
+	clips["wake"] = _wave("wake", 0.9, false)
+	clips["snow"] = _wave("snow", 1.1, false)
+	clips["splash"] = _wave("splash", 0.6, false)
+	clips["flap"] = _wave("flap", 0.8, false)
+	clips["party"] = _wave("party", 8.0, true)
+	clips["rattle"] = _wave("rattle", 1.2, true)
+	ambience = _player(-80.0)
 	if muted:
 		music.volume_db = -80.0
 		engine.volume_db = -80.0
@@ -125,6 +139,48 @@ func _synth(kind: String, duration: float, looping: bool) -> AudioStreamWAV:
 						var start := 1.1 + float(k) * 0.55
 						if t >= start:
 							s += _bell(t - start, [392.0, 329.63, 293.66, 196.0][k]) * 0.20
+			"port_bell":
+				s = (_bell(t, 523.25) + _bell(maxf(t - 0.28, 0.0), 523.25) * (1.0 if t > 0.28 else 0.0)) * 0.35
+			"stamp":
+				s = (sin(TAU * 180.0 * t) * 0.6 + rng.randf_range(-0.3, 0.3)) * exp(-t * 30.0)
+				s += sin(TAU * 1046.5 * t) * exp(-maxf(t - 0.08, 0.0) * 6.0) * 0.3 * (1.0 if t > 0.08 else 0.0)
+			"wake", "snow", "splash":
+				noise = lerpf(noise, rng.randf_range(-1.0, 1.0), 0.08 if kind == "snow" else 0.3)
+				var shape := sin(PI * clampf(t / duration, 0.0, 1.0))
+				s = noise * shape * (0.7 if kind != "splash" else 1.0) * (exp(-t * 6.0) if kind == "splash" else 1.0)
+			"flap":
+				var beat := fmod(t, 0.11)
+				s = rng.randf_range(-1.0, 1.0) * exp(-beat * 60.0) * 0.6 * maxf(0.0, 1.0 - t / duration)
+			"rattle":
+				var tick := fmod(t, 0.075)
+				s = (rng.randf_range(-1.0, 1.0) * 0.5 + sin(TAU * 140.0 * t) * 0.3) * exp(-tick * 70.0)
+			"party":
+				# Festive loop: tambourine, plucked bass and a dancing melody in D.
+				var step: int = int(t * 6.0) % 12
+				var local: float = fmod(t, 1.0 / 6.0)
+				var melody: Array[float] = [587.33, 659.25, 739.99, 880.0, 739.99, 659.25, 587.33, 493.88, 587.33, 739.99, 659.25, 587.33]
+				s = sin(TAU * melody[step] * local) * exp(-local * 9.0) * 0.28
+				s += sin(TAU * melody[step] * 1.5 * local) * exp(-local * 12.0) * 0.08
+				var bass_step: int = int(t * 2.0) % 4
+				s += sin(TAU * [146.83, 110.0, 123.47, 110.0][bass_step] * fmod(t, 0.5)) * exp(-fmod(t, 0.5) * 5.0) * 0.25
+				s += rng.randf_range(-1.0, 1.0) * exp(-fmod(t + 0.083, 1.0 / 6.0) * 55.0) * 0.18
+			"amb_bells", "amb_market", "amb_canal", "amb_lanterns", "amb_lagoon":
+				noise = lerpf(noise, rng.randf_range(-1.0, 1.0), 0.04)
+				bass_noise = lerpf(bass_noise, rng.randf_range(-1.0, 1.0), 0.01)
+				var fade := minf(1.0, minf(t, duration - t) * 8.0)
+				match kind:
+					"amb_market":
+						# Murmur: band-limited noise with syllable-like gating.
+						s = noise * (0.5 + 0.5 * absf(sin(TAU * 3.3 * t) * sin(TAU * 1.7 * t + 1.0))) * 1.2
+					"amb_canal":
+						s = bass_noise * 2.4 * (0.7 + 0.3 * sin(TAU * 0.6 * t)) + noise * 0.25
+					"amb_lanterns":
+						s = bass_noise * 1.6 + noise * 0.2
+					"amb_lagoon":
+						s = bass_noise * 2.0 + noise * 0.45 * (0.6 + 0.4 * sin(TAU * 0.3 * t))
+					_:
+						s = bass_noise * 1.4 + noise * 0.3
+				s *= fade
 			"bell":
 				s = _bell(t, 293.66) * 0.5
 		bytes.encode_s16(i*2,int(clampf(s,-1.0,1.0)*32767.0))
@@ -159,6 +215,34 @@ func update_ride(speed: float, sector: int, grounded: bool, turbo: bool, finishe
 	ground.volume_db = lerpf(ground.volume_db, -15.0 if audible and grounded else -80.0, 0.16)
 	ground.pitch_scale = 0.72 + speed / 64.0
 	music.volume_db = -80.0 if muted else (-13.0 if turbo else -17.0)
+func set_ambience(stage: int) -> void:
+	if ambience == null:
+		return
+	ambience.stream = _wave(AMBIENCES[clampi(stage, 0, 4)], 6.0, true)
+	ambience.volume_db = -80.0 if muted else ambience_db
+	ambience.play()
+
+## Under the Rialto gallery the square's ambience fades; leaving it, the bunting flaps.
+var in_gallery := false
+func set_gallery(inside: bool) -> void:
+	if inside == in_gallery or ambience == null:
+		return
+	in_gallery = inside
+	ambience_trim = -11.0 if inside else 0.0
+	if not inside:
+		play_event("flap")
+
+## Leaves room for a danger cue (cart wheels, bells) by lowering the ambience briefly.
+func duck(seconds: float) -> void:
+	duck_time = seconds
+
+func _process(delta: float) -> void:
+	if ambience == null:
+		return
+	duck_time = maxf(0.0, duck_time - delta)
+	var target := -80.0 if muted else ambience_db + ambience_trim - (8.0 if duck_time > 0.0 else 0.0)
+	ambience.volume_db = lerpf(ambience.volume_db, target, minf(1.0, delta * 4.0))
+
 func play_event(key: String) -> void:
 	if fx == null or muted or not clips.has(key): return
 	fx.stream = clips[key]
@@ -169,6 +253,8 @@ func set_driving(active: bool) -> void:
 		music.stream_paused = not active
 		ground.stream_paused = not active
 		fx.stream_paused = not active
+		if ambience != null:
+			ambience.stream_paused = not active
 
 func set_muted(value: bool) -> void:
 	muted = value

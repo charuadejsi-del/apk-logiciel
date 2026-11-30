@@ -20,6 +20,10 @@ const Campaign = preload("res://scripts/campaign/campaign.gd")
 const StageTrack = preload("res://scripts/campaign/stage_track.gd")
 const StageDressing = preload("res://scripts/campaign/stage_dressing.gd")
 const StageEvents = preload("res://scripts/campaign/stage_events.gd")
+const PontDesCloches = preload("res://scripts/venice/pont_des_cloches.gd")
+## Precision avoidance: a moving obstacle passed within this lateral window, cleanly, once.
+const NEAR_MIN := 1.1
+const NEAR_MAX := 2.0
 const LEGACY_SPLITS: Array[String] = ["Pont", "Place", "Arches", "Canal", "Port", "Quartier", "Glace"]
 var audio: RideAudio
 var score: int = 0
@@ -35,6 +39,18 @@ var track: Track = Track.new()
 var stage_index := 0
 var stage_data: Dictionary = {}
 var split_names: Array[String] = LEGACY_SPLITS
+## Training: replay a signature passage from an approach point; results kept apart.
+var training := false
+var training_from := 0.0
+var training_to := 0.0
+var training_done := false
+signal training_finished(time: float, best: float)
+var moments: PontDesCloches
+var stamp_taken := false
+var stamp_node: Node3D
+var near_pending: Dictionary = {}
+var crash_serial := 0
+var was_water := false
 var player: Sled
 var hud: HUD
 var streetscape
@@ -105,7 +121,69 @@ func _ready() -> void:
 		harbor = Harbor.new()
 		add_child(harbor)
 		harbor.build(track, player)
+	if not training:
+		_place_stamp()
+	if stage_index == 0:
+		moments = PontDesCloches.new()
+		add_child(moments)
+		moments.build(track, player, harbor.rival)
 	_finish_setup()
+	if training:
+		var start := track.point(training_from) + Vector3.UP * 0.65
+		player.position = start
+		player.checkpoint = start
+		for i: int in range(track.checkpoints.size()):
+			if track.checkpoints[i] <= training_from:
+				player.checkpoint_index = i
+		if is_instance_valid(ghost_mesh):
+			ghost_mesh.queue_free()
+		elapsed = 0.0
+
+func _place_stamp() -> void:
+	var spot: Array = Campaign.STAMP_SPOTS[stage_index]
+	var area := Area3D.new()
+	area.collision_layer = 0
+	area.collision_mask = 2
+	area.position = track.point(float(spot[0]), float(spot[1])) + Vector3.UP * float(spot[2])
+	var shape := CollisionShape3D.new()
+	var sphere := SphereShape3D.new()
+	sphere.radius = 1.0
+	shape.shape = sphere
+	area.add_child(shape)
+	stamp_node = Node3D.new()
+	area.add_child(stamp_node)
+	var disc := MeshInstance3D.new()
+	var coin := CylinderMesh.new()
+	coin.top_radius = 0.42
+	coin.bottom_radius = 0.42
+	coin.height = 0.08
+	coin.radial_segments = 20
+	disc.mesh = coin
+	var ink := StandardMaterial3D.new()
+	ink.albedo_color = Color("#b8862f")
+	ink.emission_enabled = true
+	ink.emission = Color("#ffcf5a")
+	ink.emission_energy_multiplier = 0.9
+	disc.material_override = ink
+	disc.rotation.x = PI * 0.5
+	stamp_node.add_child(disc)
+	var mark := Label3D.new()
+	mark.text = Campaign.STAMPS[stage_index].substr(0, 1)
+	mark.font_size = 64
+	mark.pixel_size = 0.008
+	mark.modulate = Color("#5b2f1a")
+	mark.position.z = 0.05
+	stamp_node.add_child(mark)
+	add_child(area)
+	area.body_entered.connect(func(body: Node3D) -> void:
+		if body != player or stamp_taken or player.crash_time > 0.0:
+			return
+		stamp_taken = true
+		records.stamp_taken = true
+		audio.play_event("stamp")
+		_reward(150, "TAMPON « %s »" % Campaign.STAMPS[stage_index].to_upper())
+		area.queue_free()
+	)
 
 func _build_venice01_content() -> void:
 	for at: Vector2 in [
@@ -147,6 +225,21 @@ func _build_stage_content() -> void:
 		_boost(d)
 	for launch: Array in stage_data.get("launch", []):
 		_boost(float(launch[0]), float(launch[1]), float(launch[2]))
+	if stage_data.has("fountain"):
+		var f: Array = stage_data["fountain"]
+		var basin := StaticBody3D.new()
+		basin.position = track.point(float(f[0]), float(f[1]))
+		var round := CylinderShape3D.new()
+		round.radius = 1.25
+		round.height = 2.0
+		var cs := CollisionShape3D.new()
+		cs.shape = round
+		cs.position.y = 1.0
+		basin.add_child(cs)
+		basin.add_to_group("hazards")
+		add_child(basin)
+	for pad: Array in stage_data.get("launch_turbo", []):
+		_turbo_pad(float(pad[0]), float(pad[1]), float(pad[2]))
 	for route: Array in stage_data.get("routes", []):
 		_build_route(str(route[0]), float(route[1]), float(route[2]), float(route[3]), float(route[4]), route[5], str(route[6]))
 	var lines: Array[Vector2] = []
@@ -191,6 +284,14 @@ func _finish_setup() -> void:
 	)
 	player.recovered.connect(_on_recovered)
 	player.finished.connect(_on_finished)
+	if stage_index > 0:
+		harbor.cue.connect(_on_cue)
+		harbor.start_ambience(audio.clips)
+	if moments != null:
+		moments.cue.connect(_on_cue)
+		moments.bell.stream = audio.clips.get("bell")
+	audio.set_ambience(stage_index)
+	hud.challenge_label.text = ""
 	if waiting_for_start:
 		player.set_physics_process(false)
 		camera.set_physics_process(false)
@@ -205,6 +306,30 @@ func start_race() -> void:
 	camera.set_physics_process(true)
 	hud.show()
 	audio.set_driving(true)
+	if moments != null:
+		moments.race_started()
+	if training:
+		hud.show_challenge("Entraînement · " + str(Campaign.PASSAGES[stage_index][0]), 2.5)
+
+func challenge_text() -> String:
+	return records.challenge()
+
+func _on_cue(key: String) -> void:
+	match key:
+		"wake_in":
+			hud.flash("SILLAGE…")
+			audio.play_event("wake")
+		"wake_gain":
+			audio.play_event("boost")
+			hud.show_challenge("Sillage : turbo %d/%d" % [harbor.wake_gains, harbor.WAKE_MAX], 1.4)
+		"regatta_won":
+			audio.play_event("port_bell")
+		"cart":
+			audio.duck(0.6)
+		"snow":
+			audio.play_event("snow")
+		"bell":
+			pass
 
 func set_menu_preferences(low: bool, muted: bool, persist := false) -> void:
 	_apply_quality(low)
@@ -234,6 +359,20 @@ func _physics_process(delta: float) -> void:
 	var distance: float = track.distance_at(player.position.z)
 	_record_attempt(distance)
 	harbor.update(delta, elapsed, distance)
+	if moments != null:
+		moments.update(delta, elapsed, distance)
+	elif waiting_for_start == false and stage_index > 0:
+		audio.set_gallery(harbor.in_gallery(distance))
+	if player.water_mode and not was_water and player.crash_time <= 0.0:
+		audio.play_event("splash")
+	was_water = player.water_mode
+	if training and not training_done and distance >= training_to:
+		training_done = true
+		player.ended = true
+		player.velocity = Vector3.ZERO
+		var best := Records.save_training(stage_index, elapsed)
+		training_finished.emit(elapsed, best)
+		hud.show_training(elapsed, best, str(Campaign.PASSAGES[stage_index][0]))
 	combo_time = maxf(0.0,combo_time-delta)
 	if combo_time<=0.0: combo=1
 	for i: int in range(moving_hazards.size()):
@@ -244,9 +383,7 @@ func _physics_process(delta: float) -> void:
 		var phase := sin(elapsed * 1.85 + float(i) * 1.6)
 		hazard.position.x = origin.x + phase * 1.02
 		hazard.rotation.y = phase * 0.09
-		if not player.ended and player.crash_time<=0.0 and not near_misses.has(i) and absf(player.position.z-origin.z)<1.2 and absf(player.position.x-hazard.position.x)>1.1 and absf(player.position.x-hazard.position.x)<2.0:
-			near_misses[i]=true
-			_reward(50,"DE JUSTESSE")
+		_near_check(i, hazard.position, origin.z)
 	hud_clock -= delta
 	if hud_clock <= 0.0:
 		hud_clock = 0.10
@@ -257,11 +394,29 @@ func _physics_process(delta: float) -> void:
 		hud.set_action(score, combo, player.speed, player.boost_time > 0.0, player.crash_time > 0.0)
 	audio.update_ride(player.speed, track.sector(distance), player.is_on_floor(), player.boost_time > 0.0, player.ended or player.crash_time > 0.0)
 
+## A close pass is armed while level with the obstacle and only paid once the rider is clearly
+## past it with no crash or recovery in between. One reward per obstacle per run.
+func _near_check(key: int, at: Vector3, z: float) -> void:
+	if near_misses.has(key) or player.ended:
+		return
+	var along := player.position.z - z
+	var side := absf(player.position.x - at.x)
+	if player.crash_time <= 0.0 and absf(along) < 1.2 and side > NEAR_MIN and side < NEAR_MAX and not near_pending.has(key):
+		near_pending[key] = crash_serial
+	if near_pending.has(key) and along < -3.0:
+		var clean: bool = near_pending[key] == crash_serial and player.crash_time <= 0.0
+		near_pending.erase(key)
+		near_misses[key] = true
+		if clean:
+			combo_time = maxf(combo_time, 1.0)
+			_reward(50, "ÉVITEMENT DE PRÉCISION")
+
 func _unhandled_key_input(event: InputEvent) -> void:
 	if not waiting_for_start and event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_R:
 		_replay()
 
 func _on_crashed() -> void:
+	crash_serial += 1
 	harbor.recovered()
 	combo=1
 	combo_time=0.0
@@ -270,13 +425,17 @@ func _on_crashed() -> void:
 	if DisplayServer.get_name()!="headless": Input.vibrate_handheld(100)
 
 func _on_recovered() -> void:
+	crash_serial += 1
 	harbor.recovered()
 	retries += 1
 	combo=1
 	combo_time=0.0
 	hud.flash("Reprise !")
 func _on_finished() -> void:
-	audio.play_event("finish")
+	if training:
+		return
+	audio.play_event("finale" if stage_index == Campaign.COUNT - 1 else "finish")
+	records.last_path = ", ".join(paths.keys()) if not paths.is_empty() else "Voie principale"
 	_record_attempt(track.length, true)
 	var flag: bool = harbor.rival_beaten
 	match stage_index:
@@ -303,6 +462,12 @@ func _record_attempt(distance: float, finishing := false) -> void:
 	while splits.size() < split_boundaries.size() and distance >= split_boundaries[splits.size()]:
 		splits.append(elapsed - last_split)
 		last_split = elapsed
+		var index := splits.size() - 1
+		if not training and records.best_splits.size() == split_boundaries.size() and index < split_boundaries.size() - 1:
+			var ahead := 0.0
+			for k: int in range(index + 1):
+				ahead += splits[k] - records.best_splits[k]
+			hud.show_split(split_names[index], ahead)
 	if not is_instance_valid(ghost_mesh):
 		return
 	var frame := elapsed / Records.STEP
@@ -565,6 +730,32 @@ func _crate(canvas: bool) -> void:
 	hazard_art.beam("wood", band, Vector3(-0.55, 0.15, 0.36), Vector3(0.55, 0.59, 0.36), 0.10, 0.045)
 	hazard_art.box("plaster", Color("#a44937") if canvas else Color("#d0aa65"),
 		Vector3(0, 0.725, 0), Vector3(1.42, 0.055, 0.69))
+
+## Turbo without a jump, for lanes with a roof or pillars (the Rialto gallery).
+func _turbo_pad(d: float, lane: float, width: float) -> void:
+	var area := Area3D.new()
+	area.collision_layer = 0
+	area.collision_mask = 2
+	area.position = track.point(d, lane) + Vector3.UP * 1.0
+	var shape := BoxShape3D.new()
+	shape.size = Vector3(width, 2.4, 1.6)
+	var cs := CollisionShape3D.new()
+	cs.shape = shape
+	area.add_child(cs)
+	add_child(area)
+	for offset: float in [-0.3, 0.0, 0.3]:
+		var at := track.point(d, lane + offset * width) + Vector3.UP * 0.06
+		for arrow_side: float in [-1.0, 1.0]:
+			hazard_art.frame = Transform3D(Basis(Vector3.UP, -arrow_side * 0.5), at + Vector3(arrow_side * 0.3, 0, 0))
+			hazard_art.box("light", Color("#8df0dc"), Vector3.ZERO, Vector3(0.8, 0.05, 0.22))
+	hazard_art.frame = Transform3D.IDENTITY
+	hazard_art.flush(self, streetscape.masonry, "TurboPad")
+	area.body_entered.connect(func(body: Node3D) -> void:
+		if body == player and player.crash_time <= 0.0:
+			player.award_turbo()
+			audio.play_event("boost")
+			hud.flash("TURBO !")
+	)
 
 func _boost(d: float, lane: float = 0.0, lane_width: float = 0.0) -> void:
 	var width := lane_width if lane_width > 0.0 else track.width_at(d) * 2.0

@@ -7,8 +7,9 @@ const SUMMARY_PATH := "user://venice_campaign.cfg"
 const STEP := 0.10
 const MAX_SAMPLES := 6000
 const SPLIT_COUNT := 7
-const COLORS: Array[Color] = [Color("#0866d8"), Color("#e8a940"), Color("#52ced7")]
-const COLOR_NAMES: Array[String] = ["Bleu", "Or vénitien", "Glace"]
+const COLORS: Array[Color] = [Color("#0866d8"), Color("#e8a940"), Color("#52ced7"), Color("#c2185b")]
+const COLOR_NAMES: Array[String] = ["Bleu", "Or vénitien", "Glace", "Carnaval de Venise"]
+const CARNIVAL_SKIN := 8
 const CHALLENGES: Array[String] = ["Devance la gondole", "Collecte 20 pièces", "Termine sans reprise", "Traverse les deux anneaux"]
 
 var save_path := SAVE_PATH
@@ -24,6 +25,7 @@ var stage := 0
 var completed := false
 var best_medal := ""
 var summary_path := SUMMARY_PATH
+var style_path := SAVE_PATH
 
 func configure(index: int) -> void:
 	stage = index
@@ -44,7 +46,7 @@ func load_preferences() -> void:
 		best_splits = splits
 	runs = maxi(int(file.get_value("race", "runs", 0)), 0)
 	if stage == 0:
-		skins = (int(file.get_value("style", "unlocked", 1)) & 7) | 1
+		skins = (int(file.get_value("style", "unlocked", 1)) & 15) | 1
 		equipped = clampi(int(file.get_value("style", "equipped", 0)), 0, COLORS.size() - 1)
 		if not _owns(equipped):
 			equipped = 0
@@ -73,9 +75,9 @@ func save() -> void:
 func _load_shared_style() -> void:
 	# Colours and ghost visibility are player-wide settings kept in the Venice 01 file.
 	var style := ConfigFile.new()
-	if style.load(SAVE_PATH) != OK:
+	if style.load(style_path) != OK:
 		return
-	skins = (int(style.get_value("style", "unlocked", 1)) & 7) | 1
+	skins = (int(style.get_value("style", "unlocked", 1)) & 15) | 1
 	equipped = clampi(int(style.get_value("style", "equipped", 0)), 0, COLORS.size() - 1)
 	if not _owns(equipped):
 		equipped = 0
@@ -97,6 +99,11 @@ func medal_for(time: float, retries: int) -> String:
 static func medal_rank(medal: String) -> int:
 	return ["", "BRONZE", "ARGENT", "OR"].find(medal)
 
+## Run details kept in the campaign summary (journey card): route taken, stamp, challenge.
+var last_path := ""
+var stamp_taken := false
+var goal_done := false
+
 func _write_summary() -> void:
 	if not can_save:
 		return
@@ -106,8 +113,40 @@ func _write_summary() -> void:
 	file.set_value(key, "completed", completed)
 	file.set_value(key, "best", best)
 	file.set_value(key, "medal", best_medal)
+	file.set_value(key, "path", last_path)
+	file.set_value(key, "goal", bool(file.get_value(key, "goal", false)) or goal_done)
+	var passport := int(file.get_value("campaign", "passport", 0))
+	if stamp_taken:
+		passport |= 1 << stage
+	file.set_value("campaign", "passport", passport)
 	file.set_value("campaign", "last_stage", stage)
 	file.save(summary_path)
+	if passport == (1 << Campaign.COUNT) - 1:
+		_unlock_carnival()
+
+## Five stamps unlock the Carnival skin in the player-wide style file, keeping other skins.
+func _unlock_carnival() -> void:
+	var path := save_path if stage == 0 else style_path
+	var style := ConfigFile.new()
+	style.load(path)
+	var owned := int(style.get_value("style", "unlocked", 1)) | 1
+	skins |= CARNIVAL_SKIN
+	if owned & CARNIVAL_SKIN:
+		return
+	style.set_value("style", "unlocked", owned | CARNIVAL_SKIN)
+	style.save(path)
+
+## Training results are kept apart from campaign records.
+static func save_training(index: int, time: float, path := SUMMARY_PATH) -> float:
+	var file := ConfigFile.new()
+	file.load(path)
+	var key := "training_%d" % (index + 1)
+	var best_time := float(file.get_value(key, "best", 0.0))
+	if best_time <= 0.0 or time < best_time:
+		file.set_value(key, "best", time)
+		if DisplayServer.get_name() != "headless" or path != SUMMARY_PATH:
+			file.save(path)
+	return best_time
 
 ## Reads the campaign summary, migrating a V0.5.0 install from the Venice 01 record file.
 static func load_summary(path := SUMMARY_PATH, legacy_path := SAVE_PATH, force := false) -> Dictionary:
@@ -126,11 +165,14 @@ static func load_summary(path := SUMMARY_PATH, legacy_path := SAVE_PATH, force :
 	for index: int in range(Campaign.COUNT):
 		var key := "stage_%d" % (index + 1)
 		stages.append({"completed": bool(file.get_value(key, "completed", false)),
-			"best": float(file.get_value(key, "best", 0.0)), "medal": str(file.get_value(key, "medal", ""))})
+			"best": float(file.get_value(key, "best", 0.0)), "medal": str(file.get_value(key, "medal", "")),
+			"path": str(file.get_value(key, "path", "")), "goal": bool(file.get_value(key, "goal", false)),
+			"training": float(file.get_value("training_%d" % (index + 1), "best", 0.0))})
 	for index: int in range(Campaign.COUNT):
 		stages[index]["unlocked"] = index == 0 or bool(stages[index - 1]["completed"])
 	var last := clampi(int(file.get_value("campaign", "last_stage", 0)), 0, Campaign.COUNT - 1)
-	return {"stages": stages, "last": last}
+	var passport := int(file.get_value("campaign", "passport", 0))
+	return {"stages": stages, "last": last, "passport": passport}
 
 ## The stage that "Jouer" continues: the first unfinished unlocked stage, else the last played.
 static func next_stage(summary: Dictionary) -> int:
@@ -157,6 +199,7 @@ func finish(time: float, retries: int, coins: int, rival: bool, rings: int, ice:
 	var goal := [rival, coins >= 20, retries == 0, rings >= 2][runs % CHALLENGES.size()] as bool
 	if stage > 0:
 		goal = rival
+	goal_done = goal
 	var medal := medal_for(time, retries)
 	completed = true
 	if medal_rank(medal) > medal_rank(best_medal):

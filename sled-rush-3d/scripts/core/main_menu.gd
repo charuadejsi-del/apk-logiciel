@@ -14,7 +14,7 @@ const COUNTDOWN_SECONDS := 3.0
 const INPUT_GUARD := 0.35
 const PREWARM_FRAMES := 3
 
-enum Screen { VEIL, INTRO, MENU, STAGES, LOADING, COUNTDOWN, RACE, PAUSED }
+enum Screen { VEIL, INTRO, MENU, STAGES, LOADING, COUNTDOWN, RACE, PAUSED, JOURNEY }
 
 var screen := Screen.VEIL
 var clock := 0.0
@@ -32,6 +32,10 @@ var low := false
 var arabic := false
 var switching := false
 var resume_screen := Screen.MENU
+var training_mode := false
+var challenge_hint: Label
+var journey_panel: PanelContainer
+var journey_rows: VBoxContainer
 
 var overlay: CanvasLayer
 var veil: ColorRect
@@ -179,18 +183,21 @@ func _show_menu() -> void:
 func _accepting() -> bool:
 	return guard <= 0.0 and not switching
 
-func _launch(index: int) -> void:
-	if not _accepting() or (screen != Screen.MENU and screen != Screen.STAGES):
+func _launch(index: int, train := false) -> void:
+	if not _accepting() or not (screen in [Screen.MENU, Screen.STAGES, Screen.JOURNEY]):
 		return
-	if not summary["stages"][index]["unlocked"]:
+	if not summary["stages"][index]["unlocked"] or (train and not summary["stages"][index]["completed"]):
 		return
 	stage = index
+	training_mode = train
 	_load_stage(index)
 
 func _load_stage(index: int) -> void:
 	switching = true
 	get_tree().paused = false
 	veil_text.text = Campaign.title(index, arabic)
+	if training_mode:
+		veil_text.text += "\n" + _words("Entraînement · ", "تدريب · ") + _passage(index)
 	_change_screen(Screen.LOADING)
 	call_deferred("_rebuild", index)
 
@@ -198,16 +205,21 @@ func _rebuild(index: int) -> void:
 	if is_instance_valid(level):
 		remove_child(level)
 		level.queue_free()
-	_create_level(index)
+	_create_level(index, training_mode)
 	level.set_menu_preferences(low, muted)
 	frames = 0
 	switching = false
 
 func _start_countdown() -> void:
-	level.player.position = level.track.point(2.0) + Vector3.UP * 0.65
-	var tangent := level.track.tangent_at(2.0)
+	var at: float = level.training_from if training_mode else 2.0
+	level.player.position = level.track.point(at) + Vector3.UP * 0.65
+	var tangent := level.track.tangent_at(at)
 	level.player.visual.rotation.y = atan2(-tangent.x, -tangent.z)
-	_preview(-2.2, 0.0, 3.2, 6.0)
+	_preview(at - 4.2, 0.0, 3.2, at + 4.0)
+	# The optional objective is presented once, before the start.
+	var goal: String = level.challenge_text()
+	challenge_hint.text = (_words("Passage : ", "المقطع: ") + _passage(stage)) if training_mode else (
+		(_words("Défi : ", "التحدي: ") + goal) if goal != "" else "")
 	_change_screen(Screen.COUNTDOWN)
 	counter.text = "3"
 	counter.pivot_offset = counter.size * 0.5
@@ -227,7 +239,7 @@ func _apply_screen() -> void:
 	logo.visible = screen == Screen.VEIL or (screen == Screen.INTRO and clock < LogoIntro.DIVE_END + 0.05)
 	veil_text.visible = screen in [Screen.LOADING, Screen.COUNTDOWN]
 	veil_text.modulate.a = 1.0
-	shade.visible = menu or screen == Screen.STAGES
+	shade.visible = menu or screen == Screen.STAGES or screen == Screen.JOURNEY
 	credit.visible = screen in [Screen.INTRO, Screen.MENU, Screen.STAGES]
 	credit_band.visible = credit.visible
 	if screen != Screen.INTRO:
@@ -242,26 +254,36 @@ func _apply_screen() -> void:
 	menu_box.visible = menu
 	stage_panel.visible = screen == Screen.STAGES
 	counter.visible = screen == Screen.COUNTDOWN
+	challenge_hint.visible = screen == Screen.COUNTDOWN
+	journey_panel.visible = screen == Screen.JOURNEY
 	pause_panel.visible = screen == Screen.PAUSED
 	if menu:
 		play.disabled = false
 		play.grab_focus()
 
-func _create_level(index: int) -> void:
+func _passage(index: int) -> String:
+	return Campaign.PASSAGES_AR[index] if arabic else str(Campaign.PASSAGES[index][0])
+
+func _create_level(index: int, train := false) -> void:
 	level = Race.instantiate() as Level
 	level.process_mode = Node.PROCESS_MODE_PAUSABLE
 	level.stage_index = index
+	if train:
+		level.training = true
+		level.training_from = float(Campaign.PASSAGES[index][1])
+		level.training_to = float(Campaign.PASSAGES[index][2])
 	level.waiting_for_start = true
 	level.replay_requested.connect(_queue_restart.bind("replay"))
 	level.menu_requested.connect(_queue_restart.bind("menu"))
 	level.next_requested.connect(_queue_restart.bind("next"))
 	level.finished_stage.connect(_on_stage_finished)
 	add_child(level)
+	level.hud.journey_requested.connect(_queue_restart.bind("journey"))
 
 func _on_stage_finished(index: int, _outcome: Dictionary) -> void:
 	summary = Records.load_summary()
+	level.hud.journey_button.visible = true
 	if index == Campaign.COUNT - 1:
-		level.audio.play_event("finale")
 		level.hud.result_label.text += "\n\n" + _campaign_report()
 	_refresh()
 
@@ -295,13 +317,14 @@ func _restart(action: String) -> void:
 	if action == "replay":
 		_load_stage(stage)
 		return
+	training_mode = false
 	remove_child(level)
 	level.queue_free()
 	_create_level(stage)
 	level.set_menu_preferences(low, muted)
 	_refresh()
 	_menu_pose()
-	_change_screen(Screen.MENU)
+	_change_screen(Screen.JOURNEY if action == "journey" else Screen.MENU)
 
 func _refresh() -> void:
 	sound.text = _words("Son coupé", "الصوت مغلق") if muted else _words("Son activé", "الصوت شغّال")
@@ -337,8 +360,63 @@ func _refresh() -> void:
 			state = _words("À découvrir", "جديدة")
 		row.text = "%s\n%s" % [Campaign.title(index, arabic), state]
 		row.disabled = not entry["unlocked"]
-		row.pressed.connect(_launch.bind(index))
-		stage_rows.add_child(row)
+		row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.pressed.connect(_launch.bind(index, false))
+		var line := HBoxContainer.new()
+		line.add_theme_constant_override("separation", 8)
+		line.add_child(row)
+		if entry["completed"]:
+			var drill := _button(_words("Passage", "مقطع"), false)
+			drill.custom_minimum_size = Vector2(96, 60)
+			drill.add_theme_font_size_override("font_size", 15)
+			drill.pressed.connect(_launch.bind(index, true))
+			line.add_child(drill)
+		stage_rows.add_child(line)
+	_refresh_journey()
+
+## Personal travel card: route taken, stamps, a challenge still open, and direct replays.
+func _refresh_journey() -> void:
+	for child: Node in journey_rows.get_children():
+		child.queue_free()
+	var passport: int = summary.get("passport", 0)
+	var count := 0
+	for k: int in range(Campaign.COUNT):
+		count += 1 if passport & (1 << k) else 0
+	var open_goal := ""
+	for k: int in range(1, Campaign.COUNT):
+		if summary["stages"][k]["unlocked"] and not summary["stages"][k]["goal"]:
+			open_goal = "%02d · %s" % [k + 1, Campaign.CHALLENGES[k]]
+			break
+	journey_rows.add_child(_label(_words("Passeport  %d/5 tampons", "جواز السفر  %d/5 طوابع") % count, 18, Color("#ffd585")))
+	if count == Campaign.COUNT:
+		journey_rows.add_child(_label(_words("Bouée « Carnaval de Venise » débloquée", "عوامة «كرنفال البندقية» مفتوحة"), 15, Color("#f5a3c7")))
+	for k: int in range(Campaign.COUNT):
+		var entry: Dictionary = summary["stages"][k]
+		var stamp := ("✓ " if passport & (1 << k) else "· ") + (Campaign.STAMPS_AR[k] if arabic else Campaign.STAMPS[k])
+		var info := "%02d  %s   %s\n%s   %s" % [k + 1, entry["medal"] if entry["medal"] != "" else "—",
+			("%.1f s" % float(entry["best"])) if float(entry["best"]) > 0.0 else "",
+			str(entry["path"]) if str(entry["path"]) != "" else "—", stamp]
+		var line := HBoxContainer.new()
+		line.add_theme_constant_override("separation", 6)
+		var text := _label(info, 14, Color("#e0f5f6"))
+		text.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		line.add_child(text)
+		if entry["unlocked"]:
+			var again := _button(_words("Étape", "مرحلة"), false)
+			again.custom_minimum_size = Vector2(70, 46)
+			again.add_theme_font_size_override("font_size", 14)
+			again.pressed.connect(_launch.bind(k, false))
+			line.add_child(again)
+		if entry["completed"]:
+			var drill := _button(_words("Passage", "مقطع"), false)
+			drill.custom_minimum_size = Vector2(78, 46)
+			drill.add_theme_font_size_override("font_size", 14)
+			drill.pressed.connect(_launch.bind(k, true))
+			line.add_child(drill)
+		journey_rows.add_child(line)
+	if open_goal != "":
+		journey_rows.add_child(_label(_words("Défi encore accessible : ", "تحدٍّ متاح: ") + open_goal, 14, Color("#8df0dc")))
 
 func _words(french: String, arab: String) -> String:
 	return arab if arabic else french
@@ -511,6 +589,39 @@ func _build_interface() -> void:
 			_show_menu()
 	)
 
+	journey_panel = PanelContainer.new()
+	var journey_style := StyleBoxFlat.new()
+	journey_style.bg_color = Color(0.04, 0.12, 0.18, 0.94)
+	journey_style.set_corner_radius_all(20)
+	journey_style.set_content_margin_all(12)
+	journey_panel.add_theme_stylebox_override("panel", journey_style)
+	overlay.add_child(journey_panel)
+	journey_panel.set_anchor(SIDE_LEFT, 0.04, true)
+	journey_panel.set_anchor(SIDE_RIGHT, 0.96, true)
+	journey_panel.set_anchor(SIDE_TOP, 0.07, true)
+	journey_panel.set_anchor(SIDE_BOTTOM, 0.88, true)
+	var journey_list := VBoxContainer.new()
+	journey_list.add_theme_constant_override("separation", 6)
+	journey_panel.add_child(journey_list)
+	journey_list.add_child(_label(_words("CARTE DE VOYAGE · VENISE", "خريطة الرحلة · البندقية"), 22, Color("#8df0dc")))
+	journey_rows = VBoxContainer.new()
+	journey_rows.add_theme_constant_override("separation", 6)
+	journey_rows.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	journey_list.add_child(journey_rows)
+	var journey_back := _button(_words("Retour à Venise", "العودة إلى البندقية"), false)
+	journey_back.pressed.connect(func() -> void:
+		if _accepting():
+			_change_screen(Screen.MENU)
+	)
+	journey_list.add_child(journey_back)
+	challenge_hint = _label("", 20, Color("#ffd585"))
+	challenge_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	overlay.add_child(challenge_hint)
+	challenge_hint.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	challenge_hint.offset_left = -230
+	challenge_hint.offset_right = 230
+	challenge_hint.offset_top = 110
+	challenge_hint.offset_bottom = 170
 	counter = _label("", 100, Color("#fbf4d8"))
 	overlay.add_child(counter)
 	counter.set_anchors_and_offsets_preset(Control.PRESET_CENTER)

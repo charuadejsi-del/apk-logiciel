@@ -17,8 +17,109 @@ func build_stage(geometry, stage: Dictionary) -> void:
 		"regatta": _regatta()
 		"lanterns": _lanterns()
 		"lagoon": _lagoon()
+	_extras()
 	_finish_portal()
 	batch.flush(self, masonry, "Finish")
+
+## Readability props shared by the signature moments.
+func _extras() -> void:
+	if data.has("fountain"):
+		var f: Array = data["fountain"]
+		_fountain_at(float(f[0]), float(f[1]))
+		# The two routes meet under a pair of lanterns visible from the fork.
+		var join: float = data["gallery"][1] + 4.0
+		for x: float in [-2.6, -track.width_at(join)]:
+			_lantern(join, x)
+		batch.flush(self, masonry, "Fork")
+	if data.has("bunting"):
+		bunting = Node3D.new()
+		add_child(bunting)
+		for d: float in data["bunting"]:
+			_bunting(d)
+	if data.has("rival_vault"):
+		var v: Array = data["rival_vault"]
+		_vault(float(v[0]), 2.6, 2.6, 1.4, 3.0, float(v[1]))
+		batch.flush(self, masonry, "RegattaVault")
+	for d: float in data.get("reflections", []):
+		var side := -(track.width_at(d) + track.walk_width(d) + 4.0)
+		_lantern(d, -(track.width_at(d) + 0.6))
+		var streak := MeshInstance3D.new()
+		var plane := PlaneMesh.new()
+		plane.size = Vector2(0.5, 7.0)
+		streak.mesh = plane
+		var shine := StandardMaterial3D.new()
+		shine.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		shine.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		shine.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		shine.albedo_color = Color(1.0, 0.72, 0.28, 0.8)
+		streak.material_override = shine
+		streak.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		streak.position = track.point(d, side) + Vector3(0, -1.5, 0)
+		streak.rotation.y = PI * 0.5
+		add_child(streak)
+	if not (data.get("reflections", []) as Array).is_empty():
+		var first: float = data["reflections"][0]
+		_side_water(first + 12.0, -(track.width_at(first) + track.walk_width(first) + 4.0) - 20.0, 22.0)
+		batch.flush(self, masonry, "Reflections")
+	if data.has("landing_flags"):
+		var lf: Array = data["landing_flags"]
+		for side: float in [-1.0, 1.0]:
+			var p := track.point(float(lf[0]), float(lf[1]) + side * float(lf[2]))
+			batch.box("iron", IRON, p + Vector3.UP * 1.4, Vector3(0.08, 2.8, 0.08))
+			batch.quad("plaster", Color("#e2483d"), p + Vector3(0, 2.8, 0), p + Vector3(0, 2.3, 0), p + Vector3(-side * 0.9, 2.55, -0.1), p + Vector3(-side * 0.9, 2.55, -0.1))
+			batch.quad("plaster", Color("#e2483d"), p + Vector3(0, 2.3, 0), p + Vector3(0, 2.8, 0), p + Vector3(-side * 0.9, 2.55, -0.1), p + Vector3(-side * 0.9, 2.55, -0.1))
+		batch.flush(self, masonry, "LandingFlags")
+	if data.get("beacon", false):
+		var p := track.point(track.length + 6.0, 0.0)
+		batch.box("iron", IRON, p + Vector3.UP * 9.0, Vector3(0.3, 18.0, 0.3))
+		batch.box("light", Color("#ffd37a"), p + Vector3.UP * 18.5, Vector3(1.6, 1.6, 1.6))
+		batch.flush(self, masonry, "Beacon")
+
+var bunting: Node3D
+func _bunting(d: float) -> void:
+	var left := track.point(d, -(track.width_at(d) + track.walk_width(d) * 0.6)) + Vector3.UP * 5.2
+	var right := track.point(d, track.width_at(d) + track.walk_width(d) * 0.6) + Vector3.UP * 5.2
+	var rope := Node3D.new()
+	rope.position = (left + right) * 0.5
+	bunting.add_child(rope)
+	var count := 14
+	for k: int in range(count):
+		var t := (float(k) + 0.5) / float(count)
+		var at := left.lerp(right, t) - rope.position + Vector3.DOWN * sin(PI * t) * 0.8
+		var flag := MeshInstance3D.new()
+		var tri := PrismMesh.new()
+		tri.size = Vector3(0.5, 0.6, 0.02)
+		flag.mesh = tri
+		var cloth := StandardMaterial3D.new()
+		cloth.albedo_color = AWNINGS[k % AWNINGS.size()]
+		cloth.cull_mode = BaseMaterial3D.CULL_DISABLED
+		flag.material_override = cloth
+		flag.position = at
+		flag.rotation.z = PI
+		flag.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		rope.add_child(flag)
+
+func _process(_delta: float) -> void:
+	if bunting == null:
+		return
+	var t := float(Time.get_ticks_msec()) * 0.001
+	for i: int in range(bunting.get_child_count()):
+		var rope := bunting.get_child(i) as Node3D
+		rope.rotation.x = sin(t * 5.3 + i) * 0.12
+
+func _fountain_at(d: float, offset: float) -> void:
+	var at := _at(d, offset, track.point(d, offset).y)
+	for index: int in range(12):
+		var a := TAU * float(index) / 12.0
+		var b := TAU * float(index + 1) / 12.0
+		var u := Vector3(cos(a), 0, sin(a))
+		var v := Vector3(cos(b), 0, sin(b))
+		batch.quad("stone", STONE, at + u * 1.25, at + v * 1.25, at + v * 1.25 + Vector3.UP * 0.7, at + u * 1.25 + Vector3.UP * 0.7)
+		batch.quad("stone", TRIM, at + u * 1.25 + Vector3.UP * 0.7, at + v * 1.25 + Vector3.UP * 0.7, at + v * 1.0 + Vector3.UP * 0.7, at + u * 1.0 + Vector3.UP * 0.7)
+		batch.quad("glass", Color("#618e9e"), at + Vector3.UP * 0.6, at + u * 1.0 + Vector3.UP * 0.6, at + v * 1.0 + Vector3.UP * 0.6, at + v * 1.0 + Vector3.UP * 0.6)
+	batch.box("stone", TRIM, at + Vector3.UP * 1.1, Vector3(0.5, 1.6, 0.5))
+	batch.box("stone", STONE, at + Vector3.UP * 1.95, Vector3(0.9, 0.2, 0.9))
+	batch.box("snow", SNOW, at + Vector3.UP * 2.1, Vector3(0.8, 0.12, 0.8))
 
 # ---------------------------------------------------------------- Venise 02
 func _rialto() -> void:
