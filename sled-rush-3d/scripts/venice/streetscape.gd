@@ -30,16 +30,16 @@ func build(geometry: Track) -> void:
 	_build_landmarks()
 
 func walk_height(d: float) -> float:
-	var edge := track.point(d, Track.HALF_WIDTH).y
-	var over_canal := smoothstep(150.0, 158.0, d) * (1.0 - smoothstep(254.0, 263.0, d))
+	var edge := track.point(d, track.width_at(d)).y
+	var over_canal := smoothstep(201.0, 210.0, d) * (1.0 - smoothstep(384.0, 397.0, d))
 	return edge + lerpf(0.20, 0.54, over_canal)
 
 func walk_width(d: float) -> float:
-	var square := smoothstep(45.0, 54.0, d) * (1.0 - smoothstep(91.0, 109.0, d))
+	var square := smoothstep(45.0, 54.0, d) * (1.0 - smoothstep(121.0, 143.0, d))
 	return 3.1 + 3.7 * square
 
 func _bank_point(d: float, side: float, band: int) -> Vector3:
-	var edge := Track.HALF_WIDTH
+	var edge := track.width_at(d)
 	var width := 1.62 if d >= 8.0 and d <= 26.0 else walk_width(d)
 	match band:
 		0: return track.point(d, side * edge)
@@ -53,9 +53,9 @@ func _at(d: float, offset: float, height: float) -> Vector3:
 	return Vector3(track.center_at(d) + offset, height, -d * Track.LONG_SCALE)
 
 func _build_banks() -> void:
-	for start: int in range(-8, 426, 24):
+	for start: int in range(-8, Track.MESH_END, 24):
 		var faces := PackedVector3Array()
-		var finish := mini(start + 24, 426)
+		var finish := mini(start + 24, Track.MESH_END)
 		for value: int in range(start, finish):
 			var d := float(value)
 			var e := d + 1.0
@@ -87,7 +87,7 @@ func _build_banks() -> void:
 				else:
 					batch.quad("stone", STONE, next_low, wall_low, wall_top, next_top)
 				if track.sector(d) != 3 and (d < 7.0 or d > 27.0) and rng.randf() < 0.60:
-					_snow_drift(d, side, Track.HALF_WIDTH + walk_width(d) - 0.28)
+					_snow_drift(d, side, track.width_at(d) + walk_width(d) - 0.28)
 		batch.flush(self, masonry, "Pavement")
 		var body := StaticBody3D.new()
 		body.name = "PavementCollider_%03d" % (start + 8)
@@ -110,8 +110,8 @@ func _snow_drift(d: float, side: float, offset: float) -> void:
 
 func _build_city() -> void:
 	for sector: int in range(6):
-		var starts: Array[float] = [31.0, 50.0, 115.0, 161.0, 265.0, 333.0]
-		var ends: Array[float] = [43.0, 109.0, 153.0, 257.0, 324.0, 417.0]
+		var starts: Array[float] = [31.0, 50.0, 151.0, 214.0, 398.0, 497.0]
+		var ends: Array[float] = [43.0, 143.0, 204.0, 387.0, 484.0, 657.0]
 		for side: float in [-1.0, 1.0]:
 			var d := starts[sector] + rng.randf_range(0.0, 2.0)
 			while d < ends[sector] - 5.5:
@@ -135,7 +135,7 @@ func _build_house(d: float, side: float, frontage: float, sector: int, variant: 
 		var at := d + (float(index) / 12.0 - 0.5) * (frontage + 1.0) / Track.LONG_SCALE
 		high = maxf(high, walk_height(at))
 		low = minf(low, walk_height(at))
-		var edge := (track.center_at(at) - center) * side + Track.HALF_WIDTH + walk_width(at)
+		var edge := (track.center_at(at) - center) * side + track.width_at(at) + walk_width(at)
 		setback = maxf(setback, edge)
 	setback += 0.22
 	var base := _at(d, side * setback, high + 0.05)
@@ -268,39 +268,39 @@ func _camera_wall(at: Vector3, size: Vector3, basis := Basis.IDENTITY) -> void:
 func _build_landmarks() -> void:
 	_bridge_deck()
 	batch.flush(self, masonry, "DepartureBridge")
-	for d: float in [51.0, 62.0, 76.0, 92.0, 100.0]:
+	for d: float in [51.0, 62.0, 76.0, 92.0, 100.0, 115.0, 131.0]:
 		for side: float in [-1.0, 1.0]:
-			_lantern(d, side * (Track.HALF_WIDTH + 1.0))
+			_lantern(d, side * (track.width_at(d) + 1.0))
 			if int(d) % 2 == 0:
-				_tree(d + 1.3, side * (Track.HALF_WIDTH + walk_width(d) - 0.9))
-				_bench(d - 1.7, side * (Track.HALF_WIDTH + 2.7))
-	_fountain(68.0)
+				_tree(d + 1.3, side * (track.width_at(d + 1.3) + walk_width(d + 1.3) - 0.9))
+				_bench(d - 1.7, side * (track.width_at(d - 1.7) + 2.7))
+	_fountain(80.0)
 	batch.flush(self, masonry, "Campo")
-	for d: float in [117.0, 122.0, 127.0, 131.0]:
+	for d: float in [153.0, 161.0, 171.0, 182.0]:
 		_vault(d, 4.95, 3.0, 2.7, 4.4)
 		for side: float in [-1.0, 1.0]:
 			_lantern(d, side * 5.35)
 	batch.flush(self, masonry, "Portico")
-	for d: float in [164.0, 176.0, 189.0, 199.0, 214.0, 229.0, 242.0, 251.0]:
+	for d: float in [219.0, 234.0, 247.0, 260.0, 274.0, 294.0, 309.0, 328.0, 345.0, 366.0, 382.0]:
 		for side: float in [-1.0, 1.0]:
-			var pole := _at(d, side * 4.46, walk_height(d))
+			var pole := _at(d, side * (track.width_at(d) + 0.26), walk_height(d))
 			batch.box("wood", WOOD, pole + Vector3.UP * 0.70, Vector3(0.18, 1.70, 0.18))
 			for y: float in [0.64, 0.91]:
 				batch.box("plaster", Color("#bf7968"), pole + Vector3.UP * y, Vector3(0.19, 0.13, 0.19))
 			if int(d) % 2 == 0:
-				_lantern(d, side * 6.4)
-	_vault(195.0, 5.05, 3.15, 2.45, 4.0)
-	_vault(248.0, 5.05, 2.8, 2.6, 3.5)
+				_lantern(d, side * (track.width_at(d) + 1.5))
+	_vault(239.0, 5.05, 3.15, 2.45, 4.0)
+	_vault(378.0, 5.05, 2.8, 2.6, 3.5)
 	batch.flush(self, masonry, "CanalCrossings")
-	for d: float in [268.0, 279.0, 289.0, 301.0, 313.0, 321.0]:
+	for d: float in [402.0, 414.0, 425.0, 437.0, 448.0, 458.0, 469.0, 480.0]:
 		for side: float in [-1.0, 1.0]:
-			_lantern(d, side * 4.9)
-			_tree(d + 2.2, side * 6.6)
+			_lantern(d, side * (track.width_at(d) + 0.7))
+			_tree(d + 2.2, side * (track.width_at(d + 2.2) + 2.4))
 	batch.flush(self, masonry, "HistoricQuarter")
-	for d: float in [337.0, 352.0, 367.0, 389.0, 404.0, 417.0]:
+	for d: float in [494.0, 512.0, 528.0, 550.0, 568.0, 588.0, 603.0, 620.0, 635.0, 650.0]:
 		for side: float in [-1.0, 1.0]:
-			_lantern(d, side * 5.45)
-			if d != 417.0:
+			_lantern(d, side * (track.width_at(d) + 1.25))
+			if d != 650.0:
 				_ice_fins(d, side)
 	_finish_portal()
 	batch.flush(self, masonry, "GlacierFinale")
@@ -372,7 +372,7 @@ func _vault(d: float, half: float, spring: float, rise: float, depth: float) -> 
 			batch.box("stone", TRIM, base + Vector3(index * 0.81, vault_top + 0.49, side * (depth * 0.5 + 0.07)), Vector3(0.14, 0.84, 0.16))
 		batch.box("stone", TRIM, base + Vector3(0, vault_top + 0.95, side * (depth * 0.5 + 0.07)), Vector3(half * 2.0 + 1.96, 0.20, 0.24))
 		batch.box("light", WARM, base + Vector3(side * (half - 0.40), spring * 0.77, 0), Vector3(0.19, 0.38, 0.22))
-	if d == 122.0 or d == 127.0:
+	if d == 161.0 or d == 171.0:
 		var lamp := OmniLight3D.new()
 		lamp.position = base + Vector3.UP * (spring + 0.9)
 		lamp.omni_range = 8.0
@@ -433,7 +433,7 @@ func _fountain(d: float) -> void:
 
 func _ice_fins(d: float, side: float) -> void:
 	for index: int in range(4):
-		var at := _at(d + index * 1.06, side * (5.83 + rng.randf_range(0.0, 0.5)), walk_height(d) - 0.30)
+		var at := _at(d + index * 1.06, side * (track.width_at(d + index * 1.06) + 1.63 + rng.randf_range(0.0, 0.5)), walk_height(d) - 0.30)
 		var height := rng.randf_range(0.75, 2.5)
 		var tip := at + Vector3(side * 0.26, height, -0.14)
 		var a := at + Vector3(-0.38, 0, -0.32)
@@ -446,13 +446,13 @@ func _ice_fins(d: float, side: float) -> void:
 		batch.quad("glass", Color("#7eacbe"), e, a, tip, tip)
 
 func _finish_portal() -> void:
-	_vault(420.0, 5.04, 3.55, 2.12, 1.65)
+	_vault(Track.LENGTH, 5.04, 3.55, 2.12, 1.65)
 	for lane: int in range(14):
 		for row: int in range(2):
 			var offset := (float(lane) - 6.5) * 0.56
-			var d := 419.78 + float(row) * 0.28
+			var d := Track.LENGTH - 0.22 + float(row) * 0.28
 			var color := Color("#e9dbc4") if (lane + row) % 2 == 0 else Color("#3f6277")
 			batch.box("stone", color, track.point(d, offset) + Vector3.UP * 0.035, Vector3(0.56, 0.06, 0.42))
 	for side: float in [-1.0, 1.0]:
-		var p := track.point(420.0, side * 4.95)
+		var p := track.point(Track.LENGTH, side * 4.95)
 		batch.box("light", WARM, p + Vector3(0, 3.03, 0.92), Vector3(0.57, 0.37, 0.10))

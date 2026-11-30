@@ -157,7 +157,7 @@ func _physics_process(delta: float) -> void:
 	visual.rotation.x = lerpf(visual.rotation.x,clampf(-velocity.y*0.035,-0.24,0.24),minf(delta*6.0,1.0))
 	visual.rotation.y = atan2(-tangent.x,-tangent.z)
 	visual.rotation.z = lerpf(visual.rotation.z, -lateral * 0.055 + (offset*0.08 if track.sector(distance)==5 else 0.0), minf(delta*8.0,1.0))
-	if global_position.y < track.height_at(distance)-4.0 or absf(offset)>6.0:
+	if global_position.y < track.height_at(distance)-4.0 or absf(offset) > track.width_at(distance) + 1.8:
 		recover()
 		return
 	if in_jump and not is_on_floor(): airborne_ticks += 1

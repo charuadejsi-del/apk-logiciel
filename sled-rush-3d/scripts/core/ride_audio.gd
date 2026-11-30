@@ -112,8 +112,15 @@ func play_event(key: String) -> void:
 	if fx == null or muted or not clips.has(key): return
 	fx.stream = clips[key]
 	fx.play()
-func toggle() -> void:
-	muted = not muted
+func set_driving(active: bool) -> void:
+	if engine != null:
+		engine.stream_paused = not active
+		music.stream_paused = not active
+		ground.stream_paused = not active
+		fx.stream_paused = not active
+
+func set_muted(value: bool) -> void:
+	muted = value
 	if music != null:
 		music.volume_db = -80.0 if muted else -16.0
 		if muted: fx.stop()

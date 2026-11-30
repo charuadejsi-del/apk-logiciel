@@ -1,4 +1,6 @@
 extends Node3D
+signal replay_requested
+signal menu_requested
 const PlayerScene = preload("res://scenes/player/Player.tscn")
 const CameraScene = preload("res://scenes/player/CameraRig.tscn")
 const Sled = preload("res://scripts/gameplay/sled_controller.gd")
@@ -31,6 +33,9 @@ var hazard_art := MasonryBatch.new()
 var restart_requested: bool = false
 var sun: DirectionalLight3D
 var settings := ConfigFile.new()
+var waiting_for_start := false
+var camera: ChaseCamera
+var paths: Dictionary = {}
 const DISPLAY_SETTINGS := "user://display.cfg"
 
 func _ready() -> void:
@@ -41,18 +46,27 @@ func _ready() -> void:
 	add_child(streetscape)
 	streetscape.build(track)
 	hazard_art.material_ids = streetscape.batch.material_ids
-	for d: float in [28.0,60.0,80.0,100.0,127.0,180.0,235.0,278.0,300.0,348.0,398.0]:
-		var side: float = -2.5 if int(d / 11.0) % 2 == 0 else 2.5
-		_hazard(d,side,track.sector(d)==3)
+	for at: Vector2 in [
+		Vector2(28, -2.5), Vector2(64, 3.2), Vector2(79, -2.8), Vector2(97, 3.3),
+		Vector2(128, -2.7), Vector2(168, -2.6), Vector2(182, 2.85), Vector2(227, 2.8),
+		Vector2(254, -3.25), Vector2(274, 3.2), Vector2(312, 2.8), Vector2(337, -3.2),
+		Vector2(356, 3.2), Vector2(406, -2.8), Vector2(422, 2.7), Vector2(459, -2.6),
+		Vector2(501, 3.0), Vector2(526, -3.2), Vector2(548, 3.2), Vector2(604, -2.75),
+	]:
+		_hazard(at.x, at.y, track.sector(at.x) == 3)
 	for d: float in Track.BOOSTS:
 		_boost(d)
+	_boost(325.0, -3.35, 2.4)
+	_build_route("Marché", 96.0, -1.0, 2.2, 10.0, Color("#d69338"))
+	_build_route("Raccourci", 447.0, 1.0, 2.2, 9.0, Color("#5ac6a0"))
+	_build_route("Radeau", 325.0, -1.0, 2.1, 0.0, Color("#e0b14f"))
 	_add_coins()
 	_flush_batches()
 	player = PlayerScene.instantiate() as Sled
 	player.position = track.point(2.0)+Vector3.UP*0.65
 	player.track = track
 	add_child(player)
-	var camera := CameraScene.instantiate() as ChaseCamera
+	camera = CameraScene.instantiate() as ChaseCamera
 	camera.target = player
 	camera.track = track
 	add_child(camera)
@@ -60,18 +74,15 @@ func _ready() -> void:
 	add_child(hud)
 	audio = RideAudio.new()
 	add_child(audio)
-	hud.mute_requested.connect(audio.toggle)
-	var low_quality := false
-	if DisplayServer.get_name() != "headless" and settings.load(DISPLAY_SETTINGS) == OK:
-		low_quality = bool(settings.get_value("display", "low_quality", false))
-	_apply_quality(low_quality)
-	hud.set_low_quality(low_quality)
-	hud.quality_requested.connect(func(low: bool) -> void:
-		_apply_quality(low)
-		if DisplayServer.get_name() != "headless":
-			settings.set_value("display", "low_quality", low)
-			settings.save(DISPLAY_SETTINGS)
-	)
+	hud.mute_requested.connect(func() -> void: set_menu_preferences(Engine.max_fps == 30, not audio.muted, true))
+	hud.replay_requested.connect(_replay)
+	hud.menu_requested.connect(func() -> void: menu_requested.emit())
+	hud.menu_button.visible = not menu_requested.get_connections().is_empty()
+	if DisplayServer.get_name() != "headless":
+		settings.load(DISPLAY_SETTINGS)
+	set_menu_preferences(bool(settings.get_value("display", "low_quality", false)),
+		bool(settings.get_value("audio", "muted", false)))
+	hud.quality_requested.connect(func(low: bool) -> void: set_menu_preferences(low, audio.muted, true))
 	player.launched.connect(func() -> void:
 		audio.play_event("boost")
 		hud.flash("TURBO !")
@@ -86,9 +97,42 @@ func _ready() -> void:
 	)
 	player.recovered.connect(_on_recovered)
 	player.finished.connect(_on_finished)
+	if waiting_for_start:
+		player.set_physics_process(false)
+		camera.set_physics_process(false)
+		hud.hide()
+		audio.set_driving(false)
+
+func start_race() -> void:
+	waiting_for_start = false
+	player.controls.reset()
+	player.set_physics_process(true)
+	camera.set_physics_process(true)
+	hud.show()
+	audio.set_driving(true)
+
+func set_menu_preferences(low: bool, muted: bool, persist := false) -> void:
+	_apply_quality(low)
+	hud.set_low_quality(low)
+	audio.set_muted(muted)
+	hud.set_muted(muted)
+	if persist and DisplayServer.get_name() != "headless":
+		settings.set_value("display", "low_quality", low)
+		settings.set_value("audio", "muted", muted)
+		settings.save(DISPLAY_SETTINGS)
+
+func _replay() -> void:
+	if restart_requested:
+		return
+	restart_requested = true
+	if replay_requested.get_connections().is_empty():
+		get_tree().reload_current_scene()
+	else:
+		replay_requested.emit()
+
 
 func _physics_process(delta: float) -> void:
-	if not is_instance_valid(player):
+	if waiting_for_start or not is_instance_valid(player):
 		return
 	if not player.ended:
 		elapsed += delta
@@ -98,7 +142,9 @@ func _physics_process(delta: float) -> void:
 	for i: int in range(moving_hazards.size()):
 		var hazard := moving_hazards[i]
 		var origin := hazard_positions[i]
-		hazard.position.x = origin.x + sin(elapsed * 2.4 + float(i)) * 0.55
+		var phase := sin(elapsed * 1.85 + float(i) * 1.6)
+		hazard.position.x = origin.x + phase * 1.02
+		hazard.rotation.y = phase * 0.09
 		if not player.ended and player.crash_time<=0.0 and not near_misses.has(i) and absf(player.position.z-origin.z)<1.2 and absf(player.position.x-hazard.position.x)>1.1 and absf(player.position.x-hazard.position.x)<2.0:
 			near_misses[i]=true
 			_reward(50,"DE JUSTESSE")
@@ -112,9 +158,8 @@ func _physics_process(delta: float) -> void:
 			pickup.rotate_y(delta*3.0)
 
 func _unhandled_key_input(event: InputEvent) -> void:
-	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_R and not restart_requested:
-		restart_requested = true
-		get_tree().reload_current_scene()
+	if not waiting_for_start and event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_R:
+		_replay()
 
 func _on_crashed() -> void:
 	combo=1
@@ -181,25 +226,25 @@ func _track() -> void:
 	var vertices := PackedVector3Array()
 	var st := SurfaceTool.new()
 	var current: int = -1
-	for i: int in range(-8,426):
+	for i: int in range(-8, Track.MESH_END):
 		var section: int = track.sector(float(i))
-		if section != current:
+		if section != current or (i > 0 and i % 42 == 0):
 			if current != -1:
 				_finish_strip(st,current)
 			st = SurfaceTool.new()
 			st.begin(Mesh.PRIMITIVE_TRIANGLES)
 			current = section
 		for j: int in range(12):
-			var x0: float = -Track.HALF_WIDTH+float(j)*Track.HALF_WIDTH/6.0
-			var x1: float = x0+Track.HALF_WIDTH/6.0
-			var a := track.point(float(i),x0)
-			var b := track.point(float(i),x1)
-			var c := track.point(float(i+1),x0)
-			var d := track.point(float(i+1),x1)
+			var left := float(j) / 6.0 - 1.0
+			var right := float(j + 1) / 6.0 - 1.0
+			var a := track.point(float(i), left * track.width_at(float(i)))
+			var b := track.point(float(i), right * track.width_at(float(i)))
+			var c := track.point(float(i + 1), left * track.width_at(float(i + 1)))
+			var d := track.point(float(i + 1), right * track.width_at(float(i + 1)))
 			for v: Vector3 in [a,c,b,b,c,d]:
 				st.set_smooth_group(0)
 				var along := track.distance_at(v.z)
-				st.set_uv(Vector2((v.x - track.center_at(along)) / Track.HALF_WIDTH, along))
+				st.set_uv(Vector2((v.x - track.center_at(along)) / track.width_at(along), along))
 				st.add_vertex(v)
 				vertices.append(v)
 	_finish_strip(st,current)
@@ -309,13 +354,14 @@ func _crate(canvas: bool) -> void:
 	hazard_art.box("plaster", Color("#a44937") if canvas else Color("#d0aa65"),
 		Vector3(0, 0.725, 0), Vector3(1.42, 0.055, 0.69))
 
-func _boost(d: float) -> void:
-	var p := track.point(d)
+func _boost(d: float, lane: float = 0.0, lane_width: float = 0.0) -> void:
+	var width := lane_width if lane_width > 0.0 else track.width_at(d) * 2.0
+	var p := track.point(d, lane)
 	var floating := track.sector(d) == 3
 	if floating:
 		for plank: int in range(-4, 5):
-			_batch_box(Vector3(8.1, 0.12, 0.16), p + Vector3(0, 0.01, plank * 0.175), Color("#795c41"))
-		for offset: float in [-3.98, 3.98]:
+			_batch_box(Vector3(width - 0.15, 0.12, 0.16), p + Vector3(0, 0.01, plank * 0.175), Color("#795c41"))
+		for offset: float in [-width * 0.47, width * 0.47]:
 			_batch_box(Vector3(0.25, 0.15, 1.59), p + Vector3(offset, 0.05, 0), Color("#324d55"))
 	var area := Area3D.new()
 	area.collision_layer = 0
@@ -323,12 +369,12 @@ func _boost(d: float) -> void:
 	add_child(area)
 	area.position = p+Vector3.UP*1.3
 	var shape := BoxShape3D.new()
-	shape.size = Vector3(8.4,4.0,1.6)
+	shape.size = Vector3(width, 4.0, 1.6)
 	var cs := CollisionShape3D.new()
 	cs.shape = shape
 	area.add_child(cs)
-	for offset: float in [-2.4, 0.0, 2.4]:
-		var at := track.point(d, offset) + Vector3.UP * (0.16 if floating else 0.08)
+	for offset: float in [-0.28, 0.0, 0.28]:
+		var at := track.point(d, lane + offset * width) + Vector3.UP * (0.16 if floating else 0.08)
 		for arrow_side: float in [-1.0, 1.0]:
 			var basis := Basis(Vector3.UP, -arrow_side * 0.50)
 			hazard_art.frame = Transform3D(basis, at + Vector3(arrow_side * 0.34, 0, 0))
@@ -355,16 +401,18 @@ func _add_coins() -> void:
 	coin_mesh.material = gold
 	var sphere := SphereShape3D.new()
 	sphere.radius = 0.55
-	for section: int in range(6):
-		var start: float = Track.CHECKPOINTS[section]+10.0
-		var side: float = -1.40 if section % 2 == 0 else 1.40
+	for line: Vector2 in [
+		Vector2(12, -1.4), Vector2(55, 2.0), Vector2(85, -4.2), Vector2(117, -3.6),
+		Vector2(151, 1.4), Vector2(214, -1.4), Vector2(267, 2.1), Vector2(312, -3.65),
+		Vector2(357, -2.1), Vector2(413, -1.5), Vector2(434, 4.2), Vector2(462, 3.75),
+		Vector2(500, -1.9), Vector2(531, 3.7), Vector2(592, -3.2), Vector2(639, 1.3),
+	]:
 		for j: int in range(6):
-			var d: float = start+float(j)*2.0
+			var d := line.x + float(j) * 1.75
 			var pickup := Area3D.new()
 			pickup.collision_layer = 0
 			pickup.collision_mask = 2
-			add_child(pickup)
-			pickup.position = track.point(d, side + sin(float(j) * 0.55) * 0.34) + Vector3.UP * 0.7
+			pickup.position = track.point(d, line.y + sin(float(j) * 0.55) * 0.34) + Vector3.UP * 0.65
 			var shape := CollisionShape3D.new()
 			shape.shape = sphere
 			pickup.add_child(shape)
@@ -372,13 +420,72 @@ func _add_coins() -> void:
 			mesh.mesh = coin_mesh
 			mesh.visibility_range_end = 55.0
 			mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			mesh.rotation.x = PI/2.0
+			mesh.rotation.x = PI / 2.0
 			pickup.add_child(mesh)
+			add_child(pickup)
 			pickups.append(pickup)
 			pickup.body_entered.connect(_collect.bind(pickup))
 
+func _build_route(label: String, d: float, side: float, divide: float, length: float, paint: Color) -> void:
+	# The divider physically splits a wider street; the central lane stays open.
+	var notch := track.width_at(d) - divide
+	var lane := side * (divide + notch * 0.52)
+	for index: int in range(ceili(length)):
+		var along := d - length * 0.5 + float(index)
+		var curb := track.point(along, side * divide)
+		var body := StaticBody3D.new()
+		body.position = curb + Vector3.UP * 0.26
+		body.rotation.y = atan2(-track.tangent_at(along).x, -track.tangent_at(along).z)
+		var shape := BoxShape3D.new()
+		shape.size = Vector3(0.30, 0.52, 1.55)
+		var hit := CollisionShape3D.new()
+		hit.shape = shape
+		body.add_child(hit)
+		add_child(body)
+		hazard_art.frame = body.transform
+		hazard_art.box("stone", paint.darkened(0.35), Vector3.ZERO, shape.size)
+		hazard_art.box("light", paint, Vector3.UP * 0.25, Vector3(0.36, 0.10, 1.57))
+	var approach := d - length * 0.5 - 6.0
+	for index: int in range(3):
+		var at := approach - float(index) * 1.8
+		var marking := track.point(at, lane - side * float(index) * 0.34)
+		for wing: float in [-1.0, 1.0]:
+			hazard_art.frame = Transform3D(Basis(Vector3.UP, -wing * 0.44),
+				marking + Vector3(wing * 0.24, 0.04, 0.0))
+			hazard_art.box("light", paint, Vector3.ZERO, Vector3(0.62, 0.025, 0.14))
+	hazard_art.frame = Transform3D.IDENTITY
+	hazard_art.flush(self, streetscape.masonry, "RouteDivider")
+	var gate := Area3D.new()
+	gate.position = track.point(d, lane) + Vector3.UP * 1.25
+	gate.collision_layer = 0
+	gate.collision_mask = 2
+	var box := BoxShape3D.new()
+	box.size = Vector3(notch * 0.79, 3.3, 1.55)
+	var shape := CollisionShape3D.new()
+	shape.shape = box
+	gate.add_child(shape)
+	add_child(gate)
+	var board := Label3D.new()
+	board.text = "★ " + label
+	board.font_size = 45
+	board.pixel_size = 0.011
+	board.modulate = paint.lightened(0.3)
+	board.outline_size = 10
+	board.position.y = 1.75
+	board.no_depth_test = false
+	board.visibility_range_end = 48.0
+	gate.add_child(board)
+	gate.body_entered.connect(func(body: Node3D) -> void:
+		if waiting_for_start or body != player or player.ended or player.crash_time > 0.0 or paths.has(label):
+			return
+		paths[label] = true
+		_reward(150, label.to_upper())
+		if label == "Raccourci":
+			player.launch()
+	)
+
 func _collect(body: Node3D, pickup: Area3D) -> void:
-	if body != player or player.ended or player.crash_time>0.0 or pickup.is_queued_for_deletion(): return
+	if waiting_for_start or body != player or player.ended or player.crash_time>0.0 or pickup.is_queued_for_deletion(): return
 	coins += 1
 	audio.play_event("coin")
 	_reward(10,"+1 PIÈCE")

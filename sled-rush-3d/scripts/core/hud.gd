@@ -1,5 +1,7 @@
 extends CanvasLayer
 signal mute_requested
+signal replay_requested
+signal menu_requested
 signal quality_requested(low: bool)
 const SpeedOverlay = preload("res://scripts/core/speed_overlay.gd")
 var overlay: SpeedOverlay
@@ -14,6 +16,8 @@ var result_label: Label
 var margin: MarginContainer
 var restart: Button
 var quality: Button
+var mute: Button
+var menu_button: Button
 var safe_top: float = 0.0
 var safe_bottom: float = 0.0
 var flash_time: float = 0.0
@@ -70,7 +74,7 @@ func _ready() -> void:
 	row.add_child(info)
 	coin_label = _label("0 pièces", 15)
 	row.add_child(coin_label)
-	var mute := _button("Son")
+	mute = _button("Son")
 	mute.custom_minimum_size = Vector2(58, 44)
 	row.add_child(mute)
 	mute.toggle_mode = true
@@ -121,7 +125,7 @@ func _ready() -> void:
 	restart.offset_top=-65
 	restart.offset_right=-12
 	restart.offset_bottom=-12
-	restart.pressed.connect(func() -> void: get_tree().reload_current_scene())
+	restart.pressed.connect(func() -> void: replay_requested.emit())
 	result=PanelContainer.new()
 	result.add_theme_stylebox_override("panel",_style(Color("#102d40"),24))
 	add_child(result)
@@ -140,11 +144,18 @@ func _ready() -> void:
 	contents.add_child(result_label)
 	var again := _button("Rejouer")
 	contents.add_child(again)
-	again.pressed.connect(func() -> void: get_tree().reload_current_scene())
+	again.pressed.connect(func() -> void: replay_requested.emit())
+	menu_button = _button("Menu principal")
+	contents.add_child(menu_button)
+	menu_button.pressed.connect(func() -> void: menu_requested.emit())
 	result.hide()
 	flash_time=4.0
 	get_viewport().size_changed.connect(_update_safe_area)
 	_update_safe_area()
+func set_muted(value: bool) -> void:
+	mute.set_pressed_no_signal(value)
+	mute.text = "Muet" if value else "Son"
+
 func set_low_quality(low: bool) -> void:
 	quality.set_pressed_no_signal(low)
 	quality.text = "30" if low else "60"

@@ -2,6 +2,7 @@ extends SceneTree
 const Level = preload("res://scripts/core/level.gd")
 const Track = preload("res://scripts/gameplay/track_geometry.gd")
 const Controls = preload("res://scripts/gameplay/input_controller.gd")
+const App = preload("res://scripts/core/main_menu.gd")
 const ChaseCamera = preload("res://scripts/gameplay/camera_rig.gd")
 var failures: int = 0
 func _initialize() -> void:
@@ -14,10 +15,10 @@ func check(value: bool, message: String) -> void:
 		print("PASS: ",message)
 func _run() -> void:
 	var geom := Track.new()
-	check(geom.sector(0.0)==0 and geom.sector(155.0)==3 and geom.sector(325.0)==5,"six-sector geometry boundaries")
-	check(absf(geom.height_at(155.001)-geom.height_at(154.999))<0.01,"canal entrance continuous")
-	check(absf(geom.height_at(260.001)-geom.height_at(259.999))<0.01,"canal exit continuous")
-	check(geom.bank_at(370.0,4.0)>1.0,"curved ice cross-section")
+	check(geom.sector(0.0)==0 and geom.sector(206.0)==3 and geom.sector(486.0)==5,"six-sector geometry boundaries")
+	check(absf(geom.height_at(206.001)-geom.height_at(205.999))<0.01,"canal entrance continuous")
+	check(absf(geom.height_at(392.001)-geom.height_at(391.999))<0.01,"canal exit continuous")
+	check(geom.bank_at(550.0,4.0)>1.0,"curved ice cross-section")
 	var input := Controls.new()
 	root.add_child(input)
 	var touch := InputEventScreenTouch.new()
@@ -71,12 +72,13 @@ func _run() -> void:
 			break
 	check(player.ended,"full neutral descent reaches finish")
 	check(sectors.size()==6,"all six sectors visited")
-	check(player.launch_count>=3,"three boost zones triggered")
+	check(player.launch_count==4,"four main boost and jump zones triggered")
 	check(level.retries==0,"neutral path without forced collisions")
 	check(camera_visible and camera_occlusion_clear, "chase camera stays ahead of architectural occlusion")
 	check(water_ticks > 200 and ice_ticks > 120, "continuous playable water and banked ice")
 	check(peak>=40.0,"turbo reaches 144 km/h")
-	check(Track.REAL_LENGTH==630.0,"extended 630 m track")
+	check(Track.REAL_LENGTH==990.0,"extended 990 m track")
+	check(level.elapsed >= 31.0 and level.elapsed <= 38.0, "clean ride near 35 seconds at existing speeds")
 	if player.ended:
 		print("TIME: ",level.elapsed)
 	level.queue_free()
@@ -118,6 +120,7 @@ func _run() -> void:
 	check(restarted.coins == 0 and restarted.retries == 0 and restarted.player.launch_count == 0, "restart resets attempt state")
 	restarted.queue_free()
 	await process_frame
+	await _verify_start_flow()
 	print("FAILURES: ",failures)
 	quit(0 if failures==0 else 1)
 
@@ -126,10 +129,10 @@ func _verify_venice(level: Level) -> void:
 	var ground_found := true
 	var pavement_found := true
 	var grade_matches := true
-	for d: float in [3.0, 8.02, 15.98, 16.02, 25.98, 26.02, 45.1, 69.5, 110.1,
-		121.5, 154.98, 155.02, 211.5, 259.98, 260.02, 300.0, 325.05, 373.5, 419.5]:
+	for d: float in [3.0, 8.02, 15.98, 16.02, 25.98, 26.02, 45.1, 85.5, 144.1,
+		161.5, 205.98, 206.02, 285.5, 391.98, 392.02, 451.0, 486.05, 573.5, 659.5]:
 		for side: float in [-1.0, 1.0]:
-			var point := level.track.point(d, side * 4.88)
+			var point := level.track.point(d, side * (level.track.width_at(d) + 0.68))
 			var floor_ray := PhysicsRayQueryParameters3D.create(point + Vector3.UP * 4.0, point - Vector3.UP * 4.0, 1)
 			var floor_hit := world.intersect_ray(floor_ray)
 			if floor_hit.is_empty():
@@ -143,12 +146,75 @@ func _verify_venice(level: Level) -> void:
 		ground_found = ground_found and not road_hit.is_empty() and road_hit.collider.name == "ContinuousTrackCollider"
 	check(pavement_found and grade_matches, "both sidewalks follow the grade across 38 surface probes")
 	check(ground_found, "architecture never replaces central track collision on 19 probes")
-	var arch := level.track.point(122.0, 1.25)
+	var arch := level.track.point(161.0, 1.25)
 	var upper_ray := PhysicsRayQueryParameters3D.create(arch + Vector3.UP * 9.0, arch + Vector3.UP * 4.0, ChaseCamera.OCCLUSION_MASK)
 	check(not world.intersect_ray(upper_ray).is_empty(), "portico vault is visible to camera collision")
-	check(level.moving_hazards.size() == 2 and level.moving_hazards[0].get_child(0) is Node3D,
-		"two animated gondola models are loaded")
+	check(level.moving_hazards.size() == 6 and level.moving_hazards[0].get_child(0) is Node3D,
+		"six animated gondola models are loaded")
 	level.hud.quality.toggled.emit(true)
 	check(Engine.max_fps == 30 and level.sun.directional_shadow_max_distance < 40.0, "30 FPS profile reduces the shadow range")
 	level.hud.quality.toggled.emit(false)
 	check(Engine.max_fps == 60, "60 FPS profile restored")
+
+
+func _verify_start_flow() -> void:
+	var app := load("res://scenes/ui/Main.tscn").instantiate() as App
+	root.add_child(app)
+	await process_frame
+	check(app.screen == App.Screen.INTRO and app.intro_skip.visible, "cold boot plays a skippable intro")
+	app.intro_skip.pressed.emit()
+	await process_frame
+	var viewport := app.get_viewport().get_visible_rect().size
+	var play_rect := app.play.get_global_rect()
+	check(play_rect.position.y > viewport.y * 0.58 and absf(play_rect.get_center().x - viewport.x * 0.5) < 2.0,
+		"main play button centred in the lower touch area")
+	check(app.screen == App.Screen.MENU and app.play.visible and app.level.elapsed == 0.0,
+		"intro skip leaves the player in the main menu")
+	app.sound.pressed.emit()
+	app.quality.pressed.emit()
+	check(app.level.audio.muted and Engine.max_fps == 30, "menu sound and performance toggles")
+	app.play.pressed.emit()
+	var starting_z := app.level.player.position.z
+	for frame: int in range(60):
+		await physics_frame
+	check(app.screen == App.Screen.COUNTDOWN and is_equal_approx(app.level.player.position.z, starting_z),
+		"start gate holds rider through the countdown")
+	for frame: int in range(140):
+		await physics_frame
+	check(app.screen == App.Screen.RACE and app.level.elapsed > 0.0 and app.level.player.position.z < starting_z,
+		"play button starts the race after the countdown")
+	for route: Vector2 in [Vector2(96.0, -4.32), Vector2(325.0, -3.73), Vector2(447.0, 4.28)]:
+		var label := "Marché" if route.x < 100.0 else "Radeau" if route.x < 400.0 else "Raccourci"
+		await _steer_through(app.level, route.x, route.y)
+		check(app.level.paths.has(label), "steer into and complete side route: " + label)
+	check(app.level.player.launch_count == 2, "dock and shortcut award their optional turbos")
+	app.level.hud.restart.pressed.emit()
+	await process_frame
+	await process_frame
+	check(app.screen == App.Screen.COUNTDOWN and app.level.paths.is_empty() and app.level.coins == 0,
+		"replay resets all optional routes and countdown")
+	app.level.hud.menu_button.pressed.emit()
+	await process_frame
+	await process_frame
+	check(app.screen == App.Screen.MENU and app.level.elapsed == 0.0, "menu button returns to the idle menu")
+	app.queue_free()
+	await process_frame
+
+func _steer_through(level: Level, gate: float, target_lane: float) -> void:
+	var rider := level.player
+	var start := gate - 14.0
+	rider.global_position = level.track.point(start) + Vector3.UP * 0.66
+	rider.speed = rider.CRUISE_SPEED
+	rider.lateral = 0.0
+	rider.boost_time = 0.0
+	rider.launch_pending = false
+	rider.velocity = Vector3.ZERO
+	rider.controls.finger = 0
+	for frame: int in range(76):
+		var d := level.track.distance_at(rider.position.z)
+		var offset := rider.position.x - level.track.center_at(d)
+		var error := target_lane - offset
+		rider.controls.steer = clampf(error * 0.45 - rider.lateral * 0.064, -1.0, 1.0)
+		await physics_frame
+	print("SIDE ROUTE: ", gate, " passed=", level.track.distance_at(rider.global_position.z), " offset=", rider.global_position.x - level.track.center_at(level.track.distance_at(rider.global_position.z)), " retries=", level.retries)
+	rider.controls.reset()
