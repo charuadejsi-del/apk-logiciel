@@ -28,3 +28,15 @@ Run 46341628146, job 141594401860, success. 16 assertions PASS, FAILURES: 0. Des
 
 ## Partie 1 — V0.2.1 : correction visuelle
 Retour utilisateur : vitesse V0.2.0 à conserver, personnage trop simple, bâtiments semblant flotter, environnement trop prototypique. Autorisation explicite de corriger la partie 1 uniquement. Nouveau personnage hivernal original avec vêtements, casque, lunettes, sac, bouée détaillée et poignées ; six groupes anatomiques pour préserver l'éjection. Sols latéraux continus, fondations calculées selon la pente sous chaque façade, variations de hauteur, encadrements, volets, balcons, corniches et éclairage de jour. Caméra légèrement rapprochée ; paramètres de vitesse et contrôleur physique conservés. Les matériaux et modèles restent procéduraux, non validés visuellement sur appareil. Tests de régression ajoutés ; nouvelle CI et APK à confirmer. La signature debug étant générée par chaque build, une désinstallation de la version précédente peut être nécessaire. Partie 2 non autorisée.
+
+## Venise 01 — V0.3.0
+Référence Git V0.2.1 à 89c7ac0. Le cahier des charges V2 et la capture Android ont été examinés avant modification. La géométrie jouable de 630 m, le moteur Godot 4.3, le renderer Compatibility, les vitesses 15/25/42 m/s, le pilotage et le rig d’éjection sont la base de cette version.
+- A : pont avec parapets, pavage, marches visuelles et canal traversant.
+- B : place élargie, seuils, devantures, auvents, fontaine, mobilier et trajets de pièces.
+- C : arches maçonnées avec intrados, lanternes et lumière localisée avant le tremplin.
+- D : quais continus, gondoles animées, ponts, eau avec ondulations et sillage, support visuel du boost flottant.
+- E : ruelles avec façades variables, seuils à gradins, lanternes et arbres givrés.
+- F : matériau de glace dépendant de la position latérale, éclats de bord et portail d’arrivée.
+- Commun : trottoirs en bandes alignées, maillage de collision basé sur les mêmes bandes, fondations ancrées par échantillonnage de l’emprise, regroupement par tronçon, caméra avec volume d’anti-occlusion, HUD compact et profils 30/60 FPS.
+- Ressources originales : gondole GLB, géométrie architecturale procédurale, shaders, effets et sons synthétisés. Aucune ressource tierce ou issue de la vidéo dans ce lot.
+- Recette locale Godot 4.3 : 32 assertions, zéro échec, descente neutre de 21,6 s, trois boosts et aucune reprise. Mesures graphiques en rendu logiciel et captures de comparaison. Recette de confort, mix audio au haut-parleur, performances et stabilité Android à confirmer sur appareil. Les variantes de trajectoire fonctionnent dans le tracé continu. Les bifurcations distinctes ne font pas partie de cette version.

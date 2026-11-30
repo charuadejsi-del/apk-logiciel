@@ -4,6 +4,9 @@ const CameraScene = preload("res://scenes/player/CameraRig.tscn")
 const Sled = preload("res://scripts/gameplay/sled_controller.gd")
 const ChaseCamera = preload("res://scripts/gameplay/camera_rig.gd")
 const Track = preload("res://scripts/gameplay/track_geometry.gd")
+const Gondola = preload("res://assets/models/gondola.glb")
+const MasonryBatch = preload("res://scripts/venice/masonry_batch.gd")
+const Streetscape = preload("res://scripts/venice/streetscape.gd")
 const HUD = preload("res://scripts/core/hud.gd")
 const RideAudio = preload("res://scripts/core/ride_audio.gd")
 const RideFX = preload("res://scripts/gameplay/ride_fx.gd")
@@ -11,7 +14,7 @@ var audio: RideAudio
 var score: int = 0
 var combo: int = 1
 var combo_time: float = 0.0
-var moving_hazards: Array[StaticBody3D] = []
+var moving_hazards: Array[AnimatableBody3D] = []
 var hazard_positions: Array[Vector3] = []
 var near_misses: Dictionary = {}
 var coins: int = 0
@@ -19,24 +22,30 @@ var pickups: Array[Area3D] = []
 var track: Track = Track.new()
 var player: Sled
 var hud: HUD
+var streetscape: Streetscape
 var elapsed: float = 0.0
 var retries: int = 0
 var materials: Dictionary = {}
 var batches: Dictionary = {}
+var hazard_art := MasonryBatch.new()
 var restart_requested: bool = false
+var sun: DirectionalLight3D
+var settings := ConfigFile.new()
+const DISPLAY_SETTINGS := "user://display.cfg"
 
 func _ready() -> void:
 	_environment()
 	_track()
-	_decor()
+	streetscape = Streetscape.new()
+	streetscape.name = "VeniceStreetscape"
+	add_child(streetscape)
+	streetscape.build(track)
+	hazard_art.material_ids = streetscape.batch.material_ids
 	for d: float in [28.0,60.0,80.0,100.0,127.0,180.0,235.0,278.0,300.0,348.0,398.0]:
-		var side: float = -2.5 if int(d)%3==0 else 2.5
+		var side: float = -2.5 if int(d / 11.0) % 2 == 0 else 2.5
 		_hazard(d,side,track.sector(d)==3)
 	for d: float in Track.BOOSTS:
 		_boost(d)
-	for side: float in [-1.0,1.0]:
-		_box(Vector3(0.48,3.6,0.48),track.point(419.0,side*4.0)+Vector3.UP*1.8,Color("#d4a640"),false)
-	_box(Vector3(8.5,0.45,0.55),track.point(418.0)+Vector3.UP*5.6,Color("#d4a640"),false)
 	_add_coins()
 	_flush_batches()
 	player = PlayerScene.instantiate() as Sled
@@ -52,6 +61,17 @@ func _ready() -> void:
 	audio = RideAudio.new()
 	add_child(audio)
 	hud.mute_requested.connect(audio.toggle)
+	var low_quality := false
+	if DisplayServer.get_name() != "headless" and settings.load(DISPLAY_SETTINGS) == OK:
+		low_quality = bool(settings.get_value("display", "low_quality", false))
+	_apply_quality(low_quality)
+	hud.set_low_quality(low_quality)
+	hud.quality_requested.connect(func(low: bool) -> void:
+		_apply_quality(low)
+		if DisplayServer.get_name() != "headless":
+			settings.set_value("display", "low_quality", low)
+			settings.save(DISPLAY_SETTINGS)
+	)
 	player.launched.connect(func() -> void:
 		audio.play_event("boost")
 		hud.flash("TURBO !")
@@ -78,7 +98,7 @@ func _physics_process(delta: float) -> void:
 	for i: int in range(moving_hazards.size()):
 		var hazard := moving_hazards[i]
 		var origin := hazard_positions[i]
-		hazard.position.x = origin.x+sin(elapsed*2.4+float(i))*0.55
+		hazard.position.x = origin.x + sin(elapsed * 2.4 + float(i)) * 0.55
 		if not player.ended and player.crash_time<=0.0 and not near_misses.has(i) and absf(player.position.z-origin.z)<1.2 and absf(player.position.x-hazard.position.x)>1.1 and absf(player.position.x-hazard.position.x)<2.0:
 			near_misses[i]=true
 			_reward(50,"DE JUSTESSE")
@@ -86,7 +106,7 @@ func _physics_process(delta: float) -> void:
 	hud.set_sector(Track.SECTOR_NAMES[track.sector(distance)])
 	hud.set_coins(coins)
 	hud.set_action(score,combo,player.speed,player.boost_time>0.0,player.crash_time>0.0)
-	audio.update_ride(player.speed,player.water_mode,player.ended or player.crash_time>0.0)
+	audio.update_ride(player.speed, track.sector(distance), player.is_on_floor(), player.boost_time > 0.0, player.ended or player.crash_time > 0.0)
 	for pickup: Area3D in pickups:
 		if is_instance_valid(pickup):
 			pickup.rotate_y(delta*3.0)
@@ -126,19 +146,28 @@ func _environment() -> void:
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color("#d9e8ff")
-	env.ambient_light_energy = 0.58
+	env.ambient_light_energy = 0.40
 	env.fog_enabled = true
 	env.fog_light_color = Color("#c4def1")
-	env.fog_density = 0.0035
+	env.fog_density = 0.0032
 	world.environment = env
 	add_child(world)
-	var sun := DirectionalLight3D.new()
+	sun = DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-39,-57,0)
-	sun.light_energy = 1.12
+	sun.light_energy = 0.72
 	sun.light_color = Color("#fff0d9")
 	sun.shadow_enabled = true
-	sun.directional_shadow_max_distance = 65.0
+	sun.directional_shadow_max_distance = 62.0
+	sun.shadow_blur = 1.6
+	sun.shadow_bias = 0.075
+	sun.shadow_normal_bias = 1.25
+	sun.directional_shadow_blend_splits = true
 	add_child(sun)
+
+func _apply_quality(low: bool) -> void:
+	Engine.max_fps = 30 if low else 60
+	sun.directional_shadow_max_distance = 34.0 if low else 62.0
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL if low else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 
 func _mat(c: Color) -> StandardMaterial3D:
 	if not materials.has(c):
@@ -169,6 +198,8 @@ func _track() -> void:
 			var d := track.point(float(i+1),x1)
 			for v: Vector3 in [a,c,b,b,c,d]:
 				st.set_smooth_group(0)
+				var along := track.distance_at(v.z)
+				st.set_uv(Vector2((v.x - track.center_at(along)) / Track.HALF_WIDTH, along))
 				st.add_vertex(v)
 				vertices.append(v)
 	_finish_strip(st,current)
@@ -181,18 +212,12 @@ func _track() -> void:
 	collider.shape = shape
 	body.add_child(collider)
 	add_child(body)
-	for i: int in range(0,420,4):
-		for side: float in [-1.0,1.0]:
-			_box(Vector3(0.24,0.18,5.4),track.point(float(i),side*Track.HALF_WIDTH),Color("#b8cad5"),false)
-	# Stone paving stripes are purely visual; physics remains a smooth ramp.
-	for i: int in range(0,45,4):
-		_box(Vector3(8.0,0.05,0.09),track.point(float(i))+Vector3.UP*0.03,Color("#777e7c"),false)
 
 func _finish_strip(st: SurfaceTool, section: int) -> void:
 	st.generate_normals()
 	var mesh := MeshInstance3D.new()
 	mesh.mesh = st.commit()
-	var palette: Array[Color] = [Color("#9e9e8c"),Color("#a9c4d5"),Color("#c5dce4"),Color("#2299b9"),Color("#b7ccda"),Color("#80c3ea")]
+	var palette: Array[Color] = [Color("#a09785"), Color("#b7cbd9"), Color("#969c9c"), Color("#2299b9"), Color("#b9cbd7"), Color("#6ea8ce")]
 	if section == 3:
 		var water := ShaderMaterial.new()
 		water.shader = preload("res://assets/materials/water.gdshader")
@@ -205,29 +230,11 @@ func _finish_strip(st: SurfaceTool, section: int) -> void:
 		mesh.material_override = m
 	add_child(mesh)
 
-func _box(size: Vector3, at: Vector3, color: Color, solid: bool) -> Node3D:
-	if not solid:
-		# Spatially chunk repeated primitives to avoid one draw call per window.
-		var key: String = str(size)+str(color)+str(floori(-at.z/40.0))
-		if not batches.has(key):
-			batches[key] = {"size":size,"color":color,"positions":[]}
-		batches[key]["positions"].append(at)
-		return null
-	var root := StaticBody3D.new()
-	add_child(root)
-	root.position = at
-	var mesh := MeshInstance3D.new()
-	var cube := BoxMesh.new()
-	cube.size = size
-	mesh.mesh = cube
-	mesh.material_override = _mat(color)
-	root.add_child(mesh)
-	var shape := BoxShape3D.new()
-	shape.size = size
-	var collider := CollisionShape3D.new()
-	collider.shape = shape
-	root.add_child(collider)
-	return root
+func _batch_box(size: Vector3, at: Vector3, color: Color) -> void:
+	var key := str(size) + str(color) + str(floori(-at.z / 40.0))
+	if not batches.has(key):
+		batches[key] = {"size": size, "color": color, "positions": []}
+	batches[key]["positions"].append(at)
 
 func _flush_batches() -> void:
 	for key: String in batches:
@@ -247,130 +254,69 @@ func _flush_batches() -> void:
 		add_child(node)
 	batches.clear()
 
-func _embankments() -> void:
-	# Continuous visual terrain outside the unchanged playable collider.
-	# It follows the slope and curve, including the level canal section.
-	for side: float in [-1.0,1.0]:
-		var st := SurfaceTool.new()
-		st.begin(Mesh.PRIMITIVE_TRIANGLES)
-		for i: int in range(-12,434):
-			var d: float = float(i)
-			var e: float = d+1.0
-			var a := track.point(d,side*4.2)
-			var b := track.point(d,side*5.8)
-			var c := track.point(e,side*4.2)
-			var q := track.point(e,side*5.8)
-			a.y -= 0.12
-			c.y -= 0.12
-			b.y = track.height_at(d)-0.16
-			q.y = track.height_at(e)-0.16
-			var far_a := track.point(d,side*30.0)
-			var far_b := track.point(e,side*30.0)
-			far_a.y = b.y-0.1
-			far_b.y = q.y-0.1
-			for v: Vector3 in [a,c,b,b,c,q,b,q,far_a,far_a,q,far_b]:
-				st.add_vertex(v)
-		st.generate_normals()
-		var surface := MeshInstance3D.new()
-		surface.mesh = st.commit()
-		var mat := StandardMaterial3D.new()
-		mat.albedo_color = Color("#b5b1a6")
-		mat.roughness = 0.92
-		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-		surface.material_override = mat
-		add_child(surface)
-
-func _decor() -> void:
-	_embankments()
-	var colors: Array[Color] = [Color("#ce9371"),Color("#b96d60"),Color("#e0bc85"),Color("#8ba9a7"),Color("#d7b6a0"),Color("#d8d0ad")]
-	var trim := Color("#e9d9c0")
-	var roof := Color("#884e43")
-	var glass := Color("#304e65")
-	var stone := Color("#918879")
-	for i: int in range(0,420,12):
-		for side: float in [-1.0,1.0]:
-			var d := float(i)
-			var style: int = (int(i/12)+(0 if side<0.0 else 3))%6
-			var setback: float = 10.5 if track.sector(d)==1 or track.sector(d)==4 else 9.2
-			var width: float = 5.4+float(style%2)*0.6
-			var depth: float = 13.0+float(style%3)*1.5
-			var base := track.point(d,side*setback)
-			# The platform extends down to the lowest sampled grade across the footprint.
-			var half_span: float = depth/(2.0*Track.LONG_SCALE)
-			var low: float = minf(track.height_at(d-half_span),track.height_at(d+half_span))
-			var high: float = maxf(track.height_at(d-half_span),track.height_at(d+half_span))
-			for j: int in range(1,9):
-				var sample: float = track.height_at(lerpf(d-half_span,d+half_span,float(j)/9.0))
-				low = minf(low,sample)
-				high = maxf(high,sample)
-			base.y = high+0.06
-			var foundation_height: float = base.y-low+0.85
-			_box(Vector3(width+0.5,foundation_height,depth+0.5),base-Vector3.UP*foundation_height*0.5,stone,false)
-			var floors: int = 3+style%3
-			var h: float = 1.0+float(floors)*1.65
-			_box(Vector3(width,h,depth),base+Vector3.UP*h*0.5,colors[style],false)
-			_box(Vector3(width+0.48,0.35,depth+0.55),base+Vector3.UP*(h+0.12),roof,false)
-			_box(Vector3(width-0.8,0.36,depth-0.7),base+Vector3.UP*(h+0.45),Color("#d9e3e7"),false)
-			_box(Vector3(width+0.22,0.23,depth+0.22),base+Vector3.UP*0.22,trim,false)
-			var face_x: float = -side*(width*0.5+0.04)
-			for floor_index: int in range(floors):
-				var y: float = 1.05+float(floor_index)*1.65
-				for window_index: int in range(3):
-					var z: float = (float(window_index)-1.0)*depth*0.27
-					var w := base+Vector3(face_x,y,z)
-					_box(Vector3(0.12,1.40,1.10),w,trim,false)
-					_box(Vector3(0.15,1.13,0.79),w+Vector3(-side*0.09,0,0),glass,false)
-					_box(Vector3(0.17,0.07,0.85),w+Vector3(-side*0.16,0.09,0),trim,false)
-					_box(Vector3(0.17,1.13,0.065),w+Vector3(-side*0.16,0,0),trim,false)
-					for shutter: float in [-1.0,1.0]:
-						_box(Vector3(0.13,1.22,0.30),w+Vector3(-side*0.10,0,shutter*0.66),Color("#416c60") if style%2==0 else Color("#795844"),false)
-					_box(Vector3(0.30,0.13,1.35),w+Vector3(-side*0.13,-0.73,0),trim,false)
-					if floor_index==1 and (style+window_index)%2==0:
-						_box(Vector3(0.9,0.17,1.48),w+Vector3(-side*0.49,-0.74,0),stone,false)
-						_box(Vector3(0.07,0.48,1.44),w+Vector3(-side*0.88,-0.45,0),Color("#404d55"),false)
-				_box(Vector3(0.15,0.15,depth),base+Vector3(face_x,y+0.79,0),trim,false)
-			# Recessed entrance and architrave.
-			_box(Vector3(0.17,1.85,1.30),base+Vector3(face_x,0.93,0),Color("#654638"),false)
-			_box(Vector3(0.23,0.22,1.65),base+Vector3(face_x,1.96,0),trim,false)
-			for edge: float in [-1.0,1.0]:
-				_box(Vector3(0.20,h,0.25),base+Vector3(face_x,h*0.5,edge*(depth*0.5-0.18)),trim,false)
-			if i%24 == 0:
-				var pole := track.point(d,side*4.9)
-				_box(Vector3(0.32,0.24,0.32),pole+Vector3.UP*0.1,stone,false)
-				_box(Vector3(0.12,2.4,0.12),pole+Vector3.UP*1.2,Color("#304352"),false)
-				_box(Vector3(0.38,0.44,0.38),pole+Vector3.UP*2.4,Color("#ffe1a0"),false)
-				_box(Vector3(0.53,0.12,0.53),pole+Vector3.UP*2.67,Color("#304352"),false)
-			if track.sector(d)==3:
-				_box(Vector3(1.6,0.65,17.6),track.point(d,side*5.3)-Vector3.UP*0.12,stone,false)
-				_box(Vector3(1.75,0.17,17.6),track.point(d,side*5.3)+Vector3.UP*0.25,trim,false)
-	# Three original stylized bridges/arches, clear over the playable strip.
-	for d: float in [15.0,122.0,197.0]:
-		for side: float in [-1.0,1.0]:
-			_box(Vector3(0.85,5.8,1.8),track.point(d,side*5.0)+Vector3.UP*2.9,Color("#c9ae91"),false)
-		# Segmented masonry arch, with clear opening above the rider.
-		for segment: int in range(17):
-			var angle: float = PI*float(segment)/16.0
-			var arch_point := track.point(d)+Vector3(cos(angle)*5.0,3.1+sin(angle)*2.9,0)
-			_box(Vector3(0.9,0.68,1.8),arch_point,Color("#b89c80") if segment%2==0 else Color("#d0b79c"),false)
-
 func _hazard(d: float, side: float, boat: bool) -> void:
-	var p := track.point(d,side)
-	var size := Vector3(1.3,0.75,3.5) if boat else Vector3(1.35,1.25,0.7)
-	var b := _box(size,p+Vector3.UP*size.y/2.0,Color("#253747") if boat else Color("#d43c42"),true)
-	b.add_to_group("hazards")
+	var point := track.point(d, side)
+	var body: StaticBody3D
+	var collider := CollisionShape3D.new()
+	var shape := BoxShape3D.new()
 	if boat:
-		moving_hazards.append(b as StaticBody3D)
-		hazard_positions.append(b.position)
-	var stripe := MeshInstance3D.new()
-	var stripe_mesh := BoxMesh.new()
-	stripe_mesh.size = Vector3(1.1,0.16,2.8) if boat else Vector3(1.36,0.22,0.72)
-	stripe.mesh = stripe_mesh
-	stripe.material_override = _mat(Color("#cc6a40") if boat else Color.WHITE)
-	b.add_child(stripe)
-	stripe.position.y = 0.9-size.y/2.0
+		var vessel := AnimatableBody3D.new()
+		vessel.sync_to_physics = false
+		vessel.position = point + Vector3.UP * 0.09
+		var model := Gondola.instantiate() as Node3D
+		vessel.add_child(model)
+		shape.size = Vector3(1.16, 0.46, 3.1)
+		collider.position.y = 0.14
+		moving_hazards.append(vessel)
+		hazard_positions.append(vessel.position)
+		body = vessel
+	else:
+		body = StaticBody3D.new()
+		body.position = point
+		var style := floori(d) % 4
+		shape.size = Vector3(1.42, 0.76, 0.69)
+		collider.position.y = 0.38
+		if style == 0 or style == 2:
+			_barrier(style == 2)
+		else:
+			_crate(style == 3)
+		hazard_art.flush(body, streetscape.masonry, "StreetHazard")
+	collider.shape = shape
+	body.add_child(collider)
+	body.add_to_group("hazards")
+	add_child(body)
+
+func _barrier(iron: bool) -> void:
+	var frame := Color("#3e4e54") if iron else Color("#624538")
+	var kind := "iron" if iron else "wood"
+	for x: float in [-0.57, 0.57]:
+		hazard_art.box(kind, frame, Vector3(x, 0.09, 0), Vector3(0.26, 0.18, 0.69))
+		hazard_art.box(kind, frame, Vector3(x, 0.37, 0), Vector3(0.13, 0.74, 0.13))
+	hazard_art.box("wood", Color("#a64338"), Vector3(0, 0.57, 0), Vector3(1.42, 0.34, 0.16))
+	for x: float in [-0.46, 0.0, 0.46]:
+		hazard_art.beam("wood", Color("#e5c8a0"), Vector3(x - 0.04, 0.71, 0.085), Vector3(x + 0.04, 0.43, 0.085), 0.13, 0.022)
+	hazard_art.box(kind, frame, Vector3(0, 0.25, 0), Vector3(1.27, 0.08, 0.13))
+
+func _crate(canvas: bool) -> void:
+	var wood := Color("#925e3c")
+	var band := Color("#d0a275")
+	hazard_art.box("wood", wood, Vector3(0, 0.35, 0), Vector3(1.40, 0.70, 0.67))
+	for x: float in [-0.58, 0.58]:
+		hazard_art.box("wood", band, Vector3(x, 0.35, 0.34), Vector3(0.13, 0.70, 0.034))
+	for y: float in [0.12, 0.64]:
+		hazard_art.box("wood", band, Vector3(0, y, 0.34), Vector3(1.40, 0.12, 0.034))
+	hazard_art.beam("wood", band, Vector3(-0.55, 0.15, 0.36), Vector3(0.55, 0.59, 0.36), 0.10, 0.045)
+	hazard_art.box("plaster", Color("#a44937") if canvas else Color("#d0aa65"),
+		Vector3(0, 0.725, 0), Vector3(1.42, 0.055, 0.69))
 
 func _boost(d: float) -> void:
 	var p := track.point(d)
+	var floating := track.sector(d) == 3
+	if floating:
+		for plank: int in range(-4, 5):
+			_batch_box(Vector3(8.1, 0.12, 0.16), p + Vector3(0, 0.01, plank * 0.175), Color("#795c41"))
+		for offset: float in [-3.98, 3.98]:
+			_batch_box(Vector3(0.25, 0.15, 1.59), p + Vector3(offset, 0.05, 0), Color("#324d55"))
 	var area := Area3D.new()
 	area.collision_layer = 0
 	area.collision_mask = 2
@@ -381,8 +327,14 @@ func _boost(d: float) -> void:
 	var cs := CollisionShape3D.new()
 	cs.shape = shape
 	area.add_child(cs)
-	for offset: float in [-2.4,0.0,2.4]:
-		_box(Vector3(2.0,0.08,1.15),track.point(d,offset)+Vector3.UP*0.09,Color("#ffc934"),false)
+	for offset: float in [-2.4, 0.0, 2.4]:
+		var at := track.point(d, offset) + Vector3.UP * (0.16 if floating else 0.08)
+		for arrow_side: float in [-1.0, 1.0]:
+			var basis := Basis(Vector3.UP, -arrow_side * 0.50)
+			hazard_art.frame = Transform3D(basis, at + Vector3(arrow_side * 0.34, 0, 0))
+			hazard_art.box("light", Color("#e6a834"), Vector3.ZERO, Vector3(0.96, 0.055, 0.25))
+	hazard_art.frame = Transform3D.IDENTITY
+	hazard_art.flush(self, streetscape.masonry, "BoostChevron")
 	area.body_entered.connect(func(body: Node3D) -> void:
 		if body == player:
 			player.launch()
@@ -405,19 +357,21 @@ func _add_coins() -> void:
 	sphere.radius = 0.55
 	for section: int in range(6):
 		var start: float = Track.CHECKPOINTS[section]+10.0
-		var side: float = -1.65 if section%2==0 else 1.65
+		var side: float = -1.40 if section % 2 == 0 else 1.40
 		for j: int in range(6):
 			var d: float = start+float(j)*2.0
 			var pickup := Area3D.new()
 			pickup.collision_layer = 0
 			pickup.collision_mask = 2
 			add_child(pickup)
-			pickup.position = track.point(d,side)+Vector3.UP*0.7
+			pickup.position = track.point(d, side + sin(float(j) * 0.55) * 0.34) + Vector3.UP * 0.7
 			var shape := CollisionShape3D.new()
 			shape.shape = sphere
 			pickup.add_child(shape)
 			var mesh := MeshInstance3D.new()
 			mesh.mesh = coin_mesh
+			mesh.visibility_range_end = 55.0
+			mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			mesh.rotation.x = PI/2.0
 			pickup.add_child(mesh)
 			pickups.append(pickup)

@@ -3,4 +3,5 @@
 [node name="CameraRig" type="Camera3D"]
 current = true
 fov = 65.0
+far = 154.0
 script = ExtResource("1")

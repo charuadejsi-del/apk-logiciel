@@ -3,6 +3,9 @@ extends Node
 const RATE: int = 22050
 var engine: AudioStreamPlayer
 var music: AudioStreamPlayer
+var ground: AudioStreamPlayer
+var current_surface: int = -1
+var surface_loops: Array[AudioStreamWAV] = []
 var fx: AudioStreamPlayer
 var clips: Dictionary = {}
 var muted: bool = false
@@ -14,6 +17,9 @@ func _ready() -> void:
 	music = _player(-16.0)
 	fx = _player(-8.0)
 	engine.stream = _wave("wind",2.0,true)
+	ground = _player(-24.0)
+	for surface: String in ["stone", "snow", "stone", "water", "snow", "ice"]:
+		surface_loops.append(_wave(surface, 1.4, true))
 	music.stream = _wave("music",8.0,true)
 	for key: String in ["coin","boost","hit","finish","land"]:
 		clips[key] = _wave(key,0.65 if key!="finish" else 1.6,false)
@@ -33,6 +39,7 @@ func _wave(kind: String, duration: float, looping: bool) -> AudioStreamWAV:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 20261130
 	var noise: float = 0.0
+	var bass_noise: float = 0.0
 	var notes: Array[float] = [261.63,329.63,392.0,523.25,293.66,349.23,440.0,587.33,329.63,392.0,493.88,659.25,293.66,349.23,440.0,392.0]
 	for i: int in range(count):
 		var t: float = float(i)/RATE
@@ -42,6 +49,21 @@ func _wave(kind: String, duration: float, looping: bool) -> AudioStreamWAV:
 			"wind":
 				noise = lerpf(noise,rng.randf_range(-1.0,1.0),0.11)
 				s = (noise*0.8+sin(TAU*73.0*t)*0.08)*minf(1.0,minf(t,duration-t)*18.0)
+			"stone", "snow", "water", "ice":
+				var white := rng.randf_range(-1.0, 1.0)
+				noise = lerpf(noise, white, 0.27)
+				bass_noise = lerpf(bass_noise, white, 0.048)
+				var fade := minf(1.0, minf(t, duration - t) * 42.0)
+				match kind:
+					"stone":
+						s = (noise * 0.66 + sin(TAU * 87.0 * t) * 0.16) * (0.77 + 0.23 * sin(TAU * 16.0 * t))
+					"snow":
+						s = noise * 0.38 + bass_noise * 0.96
+					"water":
+						s = (bass_noise * 1.15 + noise * 0.36) * (0.72 + 0.28 * sin(TAU * 3.0 * t))
+					"ice":
+						s = (white - bass_noise) * 0.24 + sin(TAU * 270.0 * t) * 0.04
+				s *= fade
 			"music":
 				var step: int = int(t*4.0)%notes.size()
 				var local: float = fmod(t,0.25)
@@ -73,10 +95,19 @@ func _wave(kind: String, duration: float, looping: bool) -> AudioStreamWAV:
 		wav.loop_end = count
 	return wav
 
-func update_ride(speed: float, water: bool, finished: bool) -> void:
-	if engine == null: return
-	engine.volume_db = -80.0 if muted or finished else lerpf(-29.0,-11.0,clampf(speed/42.0,0.0,1.0))
-	engine.pitch_scale = 0.85+speed/45.0+(0.15 if water else 0.0)
+func update_ride(speed: float, sector: int, grounded: bool, turbo: bool, finished: bool) -> void:
+	if engine == null:
+		return
+	var audible := not muted and not finished
+	engine.volume_db = -80.0 if not audible else lerpf(-29.0, -11.0, clampf(speed / 42.0, 0.0, 1.0))
+	engine.pitch_scale = 0.85 + speed / 45.0
+	if current_surface != sector:
+		current_surface = sector
+		ground.stream = surface_loops[sector]
+		ground.play()
+	ground.volume_db = lerpf(ground.volume_db, -15.0 if audible and grounded else -80.0, 0.16)
+	ground.pitch_scale = 0.72 + speed / 64.0
+	music.volume_db = -80.0 if muted else (-13.0 if turbo else -17.0)
 func play_event(key: String) -> void:
 	if fx == null or muted or not clips.has(key): return
 	fx.stream = clips[key]

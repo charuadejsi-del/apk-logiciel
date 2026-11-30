@@ -1,5 +1,6 @@
 extends CanvasLayer
 signal mute_requested
+signal quality_requested(low: bool)
 const SpeedOverlay = preload("res://scripts/core/speed_overlay.gd")
 var overlay: SpeedOverlay
 var action_label: Label
@@ -10,6 +11,11 @@ var sector_label: Label
 var coin_label: Label
 var result: PanelContainer
 var result_label: Label
+var margin: MarginContainer
+var restart: Button
+var quality: Button
+var safe_top: float = 0.0
+var safe_bottom: float = 0.0
 var flash_time: float = 0.0
 var finished: bool = false
 
@@ -40,48 +46,67 @@ func _button(value: String) -> Button:
 func _ready() -> void:
 	overlay=SpeedOverlay.new()
 	add_child(overlay)
-	var margin := MarginContainer.new()
+	margin = MarginContainer.new()
 	add_child(margin)
 	margin.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
-	margin.mouse_filter=Control.MOUSE_FILTER_IGNORE
-	margin.add_theme_constant_override("margin_left",16)
-	margin.add_theme_constant_override("margin_right",16)
-	margin.add_theme_constant_override("margin_top",20)
+	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var panel := PanelContainer.new()
-	panel.mouse_filter=Control.MOUSE_FILTER_IGNORE
-	panel.add_theme_stylebox_override("panel",_style(Color(0.025,0.10,0.16,0.84)))
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var panel_style := _style(Color(0.035, 0.095, 0.13, 0.74), 13)
+	panel_style.content_margin_top = 5
+	panel_style.content_margin_bottom = 5
+	panel.add_theme_stylebox_override("panel", panel_style)
 	margin.add_child(panel)
 	var stack := VBoxContainer.new()
-	stack.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stack.add_theme_constant_override("separation", 2)
 	panel.add_child(stack)
 	var row := HBoxContainer.new()
-	row.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_theme_constant_override("separation", 10)
 	stack.add_child(row)
-	var heading := _label("VENISE  /  01",21)
-	heading.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	row.add_child(heading)
-	coin_label=_label("0 pièces",20)
+	info = _label("", 18)
+	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(info)
+	coin_label = _label("0 pièces", 15)
 	row.add_child(coin_label)
 	var mute := _button("Son")
+	mute.custom_minimum_size = Vector2(58, 44)
 	row.add_child(mute)
-	mute.toggle_mode=true
+	mute.toggle_mode = true
 	mute.toggled.connect(func(off: bool) -> void:
-		mute.text="Muet" if off else "Son"
+		mute.text = "Muet" if off else "Son"
 		mute_requested.emit()
 	)
-	info=_label("",19)
-	stack.add_child(info)
-	action_label=_label("0 pts",18)
-	stack.add_child(action_label)
-	sector_label=_label("",15)
-	stack.add_child(sector_label)
-	progress=ProgressBar.new()
-	progress.max_value=100
-	progress.show_percentage=false
-	progress.mouse_filter=Control.MOUSE_FILTER_IGNORE
-	progress.custom_minimum_size.y=8
-	progress.add_theme_stylebox_override("background",_style(Color("#355366"),4))
-	progress.add_theme_stylebox_override("fill",_style(Color("#42d9ef"),4))
+	quality = _button("60")
+	quality.custom_minimum_size = Vector2(46, 44)
+	quality.tooltip_text = "Qualité graphique • 30 ou 60 FPS"
+	quality.toggle_mode = true
+	row.add_child(quality)
+	quality.toggled.connect(func(low: bool) -> void:
+		set_low_quality(low)
+		quality_requested.emit(low)
+	)
+	var detail := HBoxContainer.new()
+	detail.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stack.add_child(detail)
+	sector_label = _label("", 14)
+	sector_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	detail.add_child(sector_label)
+	action_label = _label("0 pts", 15)
+	detail.add_child(action_label)
+	progress = ProgressBar.new()
+	progress.max_value = 100
+	progress.show_percentage = false
+	progress.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	progress.custom_minimum_size.y = 4
+	var progress_background := _style(Color("#3f5661"), 2)
+	progress_background.content_margin_top = 0
+	progress_background.content_margin_bottom = 0
+	progress.add_theme_stylebox_override("background", progress_background)
+	var progress_fill := progress_background.duplicate() as StyleBoxFlat
+	progress_fill.bg_color = Color("#80d6dc")
+	progress.add_theme_stylebox_override("fill", progress_fill)
 	stack.add_child(progress)
 	banner=_label("Glisse pour diriger",22)
 	banner.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
@@ -89,7 +114,7 @@ func _ready() -> void:
 	banner.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
 	banner.offset_top=-105
 	banner.offset_bottom=-60
-	var restart := _button("↻")
+	restart = _button("↻")
 	add_child(restart)
 	restart.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
 	restart.offset_left=-74
@@ -118,6 +143,37 @@ func _ready() -> void:
 	again.pressed.connect(func() -> void: get_tree().reload_current_scene())
 	result.hide()
 	flash_time=4.0
+	get_viewport().size_changed.connect(_update_safe_area)
+	_update_safe_area()
+func set_low_quality(low: bool) -> void:
+	quality.set_pressed_no_signal(low)
+	quality.text = "30" if low else "60"
+
+func _update_safe_area() -> void:
+	var safe_left := 0.0
+	var safe_right := 0.0
+	safe_top = 0.0
+	safe_bottom = 0.0
+	if OS.has_feature("android"):
+		var screen := DisplayServer.get_display_safe_area()
+		var window := Rect2i(DisplayServer.window_get_position(), DisplayServer.window_get_size())
+		var safe := window.intersection(screen)
+		if safe.has_area() and window.size.x > 0:
+			var scale := get_viewport().get_visible_rect().size.x / float(window.size.x)
+			safe_left = (safe.position.x - window.position.x) * scale
+			safe_right = (window.end.x - safe.end.x) * scale
+			safe_top = (safe.position.y - window.position.y) * scale
+			safe_bottom = (window.end.y - safe.end.y) * scale
+	margin.add_theme_constant_override("margin_left", 12 + roundi(safe_left))
+	margin.add_theme_constant_override("margin_right", 12 + roundi(safe_right))
+	margin.add_theme_constant_override("margin_top", 9 + roundi(safe_top))
+	restart.offset_left = -74 - safe_right
+	restart.offset_right = -12 - safe_right
+	restart.offset_top = -65 - safe_bottom
+	restart.offset_bottom = -12 - safe_bottom
+	banner.offset_top = -105 - safe_bottom
+	banner.offset_bottom = -60 - safe_bottom
+
 func _process(delta: float) -> void:
 	if flash_time>0.0:
 		flash_time-=delta
@@ -127,7 +183,7 @@ func flash(value: String) -> void:
 	banner.text=value
 	flash_time=1.1
 func update_status(time: float,speed: float,ratio: float,retries: int) -> void:
-	info.text="%.1f s    •    %.0f km/h    •    %d reprises" % [time,speed*3.6,retries]
+	info.text = "%.0f km/h  ·  %.1f s  ·  ↻ %d" % [speed * 3.6, time, retries]
 	progress.value=ratio*100.0
 func set_sector(value: String) -> void:
 	sector_label.text=value
