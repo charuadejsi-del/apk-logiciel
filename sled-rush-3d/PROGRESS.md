@@ -22,3 +22,6 @@ Validation refusée : trop basique, pas amusant, pas de son, qualité native ins
 
 ## Partie 1 — V0.2.0, retour vidéo 1000001042.mp4
 Utilisateur refuse la validation : vitesse faible, éjection du personnage attendue au choc, manque de sensations. Autorisation de poursuivre uniquement la partie 1. Vitesse de départ 15 m/s, croisière 25 m/s, turbo 42 m/s ; parcours étendu longitudinalement à 630 m. Corps rigides distincts et membres articulés par joints, reprise 1,25 s après choc ; particules, lignes de vitesse, caméra, score/combo, bonus saut et passages proches de gondoles, audio rythmé et impact/atterrissage. Obstacles de canal animés latéralement. Tests supplémentaires de vitesse et d'éjection. Pas de raccourci distinct ni nouvelle modélisation commerciale dans ce lot ; à traiter selon recette. CI et appareil à confirmer.
+
+### Recette CI V0.2.0
+Run 46341628146, job 141594401860, success. 16 assertions PASS, FAILURES: 0. Descente neutre 21,6 s ; turbo >= 40 m/s ; éjection déclenchée directement dans le test puis reprise vérifiée. APK signé, version 0.2.0, artifact 15342735323, SHA256 4860ad8160d584e3394c232378952324ead8e1a92c1125c421c9d6f761650dc6. 78 messages non bloquants du renderer dummy lors de la libération des meshes. Rendu, audio, ressenti et collisions réelles sur téléphone à valider ; aucune validation de partie 1 ni autorisation partie 2.
