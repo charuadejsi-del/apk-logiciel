@@ -537,6 +537,13 @@ func _environment() -> void:
 var _prewarm_state: Array = []
 func prewarm_begin() -> void:
 	_prewarm_state.clear()
+	# HUD glyphs are rasterised on first display: draw every digit once behind the veil too.
+	if is_instance_valid(hud):
+		hud.show()
+		hud.update_status(123.4, 98.7, 0.5, 6)
+		hud.set_action(5678, 3, 40.0, true, false)
+		hud.set_coins(90)
+		hud.flash("TURBO ! SAUT RÉUSSI +0123456789 x2 É À")
 	for node: Node in find_children("*", "GeometryInstance3D", true, false):
 		var geo := node as GeometryInstance3D
 		_prewarm_state.append([geo, geo.extra_cull_margin, geo.visible])
@@ -555,6 +562,10 @@ func prewarm_end() -> void:
 		if geo is GPUParticles3D:
 			(geo as GPUParticles3D).emitting = false
 	_prewarm_state.clear()
+	if is_instance_valid(hud) and waiting_for_start:
+		hud.hide()
+		hud.flash_time = 4.0
+		hud.banner.text = "Glisse pour diriger"
 
 func _apply_quality(low: bool) -> void:
 	Engine.max_fps = 30 if low else 60

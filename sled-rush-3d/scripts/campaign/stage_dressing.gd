@@ -41,25 +41,37 @@ func _extras() -> void:
 		_vault(float(v[0]), 2.6, 2.6, 1.4, 3.0, float(v[1]))
 		batch.flush(self, masonry, "RegattaVault")
 	for d: float in data.get("reflections", []):
-		var side := -(track.width_at(d) + track.walk_width(d) + 4.0)
+		var side := -(track.width_at(d) + track.walk_width(d) + 3.0)
 		_lantern(d, -(track.width_at(d) + 0.6))
 		var streak := MeshInstance3D.new()
 		var plane := PlaneMesh.new()
-		plane.size = Vector2(0.5, 7.0)
+		plane.size = Vector2(0.9, 9.0)
 		streak.mesh = plane
 		var shine := StandardMaterial3D.new()
 		shine.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		shine.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		shine.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-		shine.albedo_color = Color(1.0, 0.72, 0.28, 0.8)
+		shine.albedo_color = Color(1.0, 0.72, 0.28, 1.0)
 		streak.material_override = shine
 		streak.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		streak.position = track.point(d, side) + Vector3(0, -1.5, 0)
+		streak.position = _at(d, side, walk_height(d) - 0.02)
 		streak.rotation.y = PI * 0.5
 		add_child(streak)
 	if not (data.get("reflections", []) as Array).is_empty():
 		var first: float = data["reflections"][0]
-		_side_water(first + 12.0, -(track.width_at(first) + track.walk_width(first) + 4.0) - 20.0, 22.0)
+		var canal := MeshInstance3D.new()
+		var plane := PlaneMesh.new()
+		plane.size = Vector2(14.0, 50.0)
+		canal.mesh = plane
+		var wet := ShaderMaterial.new()
+		wet.shader = WATER_SHADER
+		canal.material_override = wet
+		var mid := first + 14.0
+		canal.position = _at(mid, -(track.width_at(mid) + track.walk_width(mid) + 8.5), walk_height(mid) - 0.06)
+		canal.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(canal)
+		for d: float in data["reflections"]:
+			_lantern(d, -(track.width_at(d) + track.walk_width(d) + 1.2))
 		batch.flush(self, masonry, "Reflections")
 	if data.has("landing_flags"):
 		var lf: Array = data["landing_flags"]
@@ -271,6 +283,7 @@ func _lanterns() -> void:
 			batch.box("wood", WOOD, mid + Vector3.UP * 3.55, Vector3(wide, 0.12, 0.18))
 			if int(value) % 5 == 0:
 				batch.box("stone", STONE, inner + Vector3.UP * 1.85, Vector3(0.45, 3.7, 0.45))
+				batch.box("stone", STONE, outer + Vector3(side * 0.4, 1.85, 0), Vector3(0.6, 3.7, 0.6))
 			value += 1.0
 		# Lanterns announce the passage well before the fork.
 		for k: int in range(-6, 6):

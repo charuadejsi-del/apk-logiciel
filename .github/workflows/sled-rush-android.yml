@@ -81,6 +81,13 @@ jobs:
           timeout 600 godot --headless --fixed-fps 60 --script res://tests/campaign_test.gd 2>&1 | tee /tmp/sled-campaign.log
           if grep -E 'SCRIPT ERROR|Parse Error|Failed to load script' /tmp/sled-campaign.log; then exit 1; fi
           grep -q 'FAILURES: 0' /tmp/sled-campaign.log
+      - name: Signature moments tests (autopilot)
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout 900 godot --headless --fixed-fps 60 --script res://tests/moments_test.gd 2>&1 | tee /tmp/sled-moments.log
+          if grep -E 'SCRIPT ERROR|Parse Error|Failed to load script' /tmp/sled-moments.log; then exit 1; fi
+          grep -q 'FAILURES: 0' /tmp/sled-moments.log
       - name: Export unsigned debug APK from Godot
         shell: bash
         run: |
